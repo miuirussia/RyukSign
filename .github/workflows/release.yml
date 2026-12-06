@@ -1,46 +1,104 @@
-name: Create New Release
+name: Build and Release
 
 on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (for example 4.3.2); defaults to the project version'
+        required: false
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   build:
+    # Official GitHub-hosted preview image: actions/runner-images#14404
     runs-on: xcode-27
+    permissions:
+      contents: write
+    outputs:
+      published: ${{ steps.release.outcome == 'success' }}
+      tag: ${{ steps.metadata.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
-          submodules: 'true'
-      
-      - name: Use Xcode 27.1
+          submodules: recursive
+
+      - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / { split($2, version, "."); print version[1] }')" -ge 27
 
-      - name: Compile RyukSign
-        run: | 
-          agvtool new-version -all $(git rev-parse HEAD)
-          make
-          mkdir upload
-          mv packages/* upload/
-
-      - name: Get Version
-        id: get_version
+      - name: Set version
+        id: metadata
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/*.app/Info.plist)
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            version="$INPUT_VERSION"
+          else
+            version=$(xcodebuild -project RyukSign.xcodeproj -showBuildSettings -scheme RyukSign 2>/dev/null | awk '/ MARKETING_VERSION = / && !found { version = $3; found = 1 } END { print version }')
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a version like 4.3.2'; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Create Release
+      - name: Check settings and release catalog
+        run: |
+          sh scripts/test-source-user-agent.sh
+          python3 scripts/tests/test_update_repo.py
+          python3 scripts/tests/test_release_version.py
+
+      - name: Compile IPA
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+        run: make MARKETING_VERSION="$RELEASE_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+      - name: Verify IPA version
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+        run: python3 scripts/verify-ipa-version.py packages/RyukSign.ipa "$RELEASE_VERSION" "$GITHUB_RUN_NUMBER"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RyukSign-${{ steps.metadata.outputs.tag }}
+          path: packages/RyukSign.ipa
+          if-no-files-found: error
+
+      - name: Publish release
+        id: release
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: RyukSign v${{ env.VERSION }}
-          tag_name: v${{ env.VERSION }}
-          files: |
-            upload/*ipa
+          name: RyukSign ${{ steps.metadata.outputs.tag }}
+          tag_name: ${{ steps.metadata.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: packages/RyukSign.ipa
           generate_release_notes: true
           fail_on_unmatched_files: true
           draft: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          prerelease: false
+
+  update-repository:
+    needs: build
+    if: needs.build.outputs.published == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/update_repo.yml
+    with:
+      tag: ${{ needs.build.outputs.tag }}

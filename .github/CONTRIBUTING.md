@@ -9,7 +9,7 @@ Any contributions should follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 - **No usage of any exploits of any kind.**
 - **No contributions related to retrieving any signing certificates owned by companies.**
 - **Modifying any hardcoded links should be discussed before changing.**
-- **If you're planning on making a large contribution, please [make an issue](https://github.com/faroukbmiled/RyukSign/issues) beforehand.**
+- **If you're planning on making a large contribution, please [make an issue](https://github.com/miuirussia/RyukSign/issues) beforehand.**
 - **Your contributions should be licensed appropriately.**
   - RyukSign / Feather: GPLv3
   - AltSourceKit / NimbleKit / Zsign / IDeviceKitten: MIT
@@ -22,13 +22,13 @@ Any contributions should follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 #### Requirements
 
-- Xcode 16.0+ (the project uses synchronized groups, `objectVersion 77`)
+- Xcode 27+
 - Swift 6.0
 - iOS 16.0 deployment target (note: simulator builds may need `IPHONEOS_DEPLOYMENT_TARGET=17.0` due to a SWCompression minimum-target quirk)
 
 1. Clone the repository with submodules:
     ```sh
-    git clone https://github.com/faroukbmiled/RyukSign --recursive
+    git clone https://github.com/miuirussia/RyukSign --recursive
     ```
     - `Zsign` and `IDeviceKitten` are submodules — `--recursive` is required.
 

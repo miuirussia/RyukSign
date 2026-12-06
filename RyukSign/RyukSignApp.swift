@@ -421,9 +421,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		FR.refreshSSLCertificatesIfStale()
 		_registerBackgroundTasks()
 
-		// Idempotent, no-op after first run.
-		RyukSignAPI.migrateIfNeeded()
-
 		DownloadManager.shared.errorDelegate = self
 
 		return true

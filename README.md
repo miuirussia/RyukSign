@@ -1,10 +1,10 @@
 # RyukSign
 
-[![GitHub Release](https://img.shields.io/github/v/release/faroukbmiled/RyukSign?include_prereleases)](https://github.com/faroukbmiled/RyukSign/releases)
-[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/faroukbmiled/RyukSign/total)](https://github.com/faroukbmiled/RyukSign/releases)
-[![GitHub License](https://img.shields.io/github/license/faroukbmiled/RyukSign?color=%23C96FAD)](https://github.com/faroukbmiled/RyukSign/blob/main/LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/miuirussia/RyukSign?include_prereleases)](https://github.com/miuirussia/RyukSign/releases)
+[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/miuirussia/RyukSign/total)](https://github.com/miuirussia/RyukSign/releases)
+[![GitHub License](https://img.shields.io/github/license/miuirussia/RyukSign?color=%23C96FAD)](https://github.com/miuirussia/RyukSign/blob/main/LICENSE)
 
-RyukSign signs and installs iOS apps on device using your own certificate. It is a fork of [Feather](https://github.com/claration/Feather) by [claration](https://github.com/claration), with a Tweak Manager, a file transfer server, a better download manager and curated repositories added on top. Upstream attribution is kept, see [Acknowledgements](#acknowledgements).
+RyukSign signs and installs iOS apps on device using your own certificate. This fork is based on [RyukSign](https://github.com/faroukbmiled/RyukSign) by [faroukbmiled](https://github.com/faroukbmiled), which is a fork of [Feather](https://github.com/claration/Feather) by [claration](https://github.com/claration), with a Tweak Manager, a file transfer server, a better download manager and curated repositories added on top. Upstream attribution is kept, see [Acknowledgements](#acknowledgements).
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/Image-dark.png"><source media="(prefers-color-scheme: light)" srcset=".github/images/Image-light.png"><img alt="RyukSign" src=".github/images/Image-light.png"></picture></p>
 
@@ -37,14 +37,14 @@ Apps are signed on device with Zsign using your certificate pair, then installed
 
 ## Download
 
-Get the latest `.ipa` from [Releases](https://github.com/faroukbmiled/RyukSign/releases).
+Get the latest `.ipa` from [Releases](https://github.com/miuirussia/RyukSign/releases).
 
 ## Building
 
 Requires Xcode 27. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
 
 ```bash
-git clone --recursive https://github.com/faroukbmiled/RyukSign.git
+git clone --recursive https://github.com/miuirussia/RyukSign.git
 cd RyukSign
 make deps
 open RyukSign.xcworkspace
@@ -52,11 +52,26 @@ open RyukSign.xcworkspace
 
 `make deps` fetches the SSL pack for the local install server. Set your own team in Xcode to sign.
 
+## GitHub Actions
+
+Pushes to `main` and pull requests build an unsigned IPA artifact. To publish a release,
+run **Build and Release** manually with a version such as `4.3.2`, or push a matching
+`v4.3.2` tag. The workflow uploads `RyukSign.ipa` to this repository's release and
+updates `app-repo.json` on the default branch. The tag and manual release paths use
+the standard `GITHUB_TOKEN` with `contents: write`; a separate personal token is not
+required. Branch rules must allow the catalog commit.
+
+The app checks releases in `miuirussia/RyukSign`. Source User-Agent settings are
+available when adding a source and from a source's context menu. Select **Feather**
+for iApps sources that return a web page to unrecognized clients.
+
 ## Contributing
 
 Read the [contribution guide](.github/CONTRIBUTING.md).
 
 ## Acknowledgements
+
+- [faroukbmiled](https://github.com/faroukbmiled), author of upstream [RyukSign](https://github.com/faroukbmiled/RyukSign)
 
 - [claration](https://github.com/claration), author of [Feather](https://github.com/claration/Feather)
 - [idevice](https://github.com/jkcoxson/idevice), used to talk to `installd`

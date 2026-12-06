@@ -20,14 +20,10 @@ struct SourcesCellView: View {
 	var isEditMode: Bool = false
 
 	@State private var _isExcluded: Bool = false
+	@State private var _isUserAgentPresented = false
 
 	private var _sourceIdentifier: String {
 		source.identifier ?? source.sourceURL?.absoluteString ?? ""
-	}
-
-	private var _isPremiumSource: Bool {
-		guard let url = source.sourceURL else { return false }
-		return RyukSignAPI.isPremiumSource(url)
 	}
 
 	// MARK: Body
@@ -40,11 +36,6 @@ struct SourcesCellView: View {
 				subtitle: _subtitle,
 				iconUrl: source.iconURL
 			)
-			if _isPremiumSource {
-				Image(systemName: "crown.fill")
-					.foregroundColor(.yellow)
-					.font(.caption)
-			}
 			if _isExcluded {
 				Image(systemName: "eye.slash")
 					.foregroundColor(.secondary)
@@ -59,6 +50,10 @@ struct SourcesCellView: View {
 			: nil
 		)
 		.onAppear { _isExcluded = RyukSignAPI.isSourceExcluded(_sourceIdentifier) }
+		.sheet(isPresented: $_isUserAgentPresented) {
+			SourceUserAgentView(source: source)
+				.adaptiveSheetSizing()
+		}
 
 		if isEditMode {
 			cellContent
@@ -68,9 +63,7 @@ struct SourcesCellView: View {
 					_favoriteAction()
 				}
 				.swipeActions {
-					if !_isPremiumSource {
-						_actions(for: source)
-					}
+					_actions(for: source)
 					_excludeAction()
 					_contextActions(for: source)
 				}
@@ -78,10 +71,8 @@ struct SourcesCellView: View {
 					_favoriteAction()
 					_contextActions(for: source)
 					_excludeAction()
-					if !_isPremiumSource {
-						Divider()
-						_actions(for: source)
-					}
+					Divider()
+					_actions(for: source)
 				}
 		}
 	}
@@ -117,6 +108,9 @@ extension SourcesCellView {
 
 	@ViewBuilder
 	private func _contextActions(for source: AltSource) -> some View {
+		Button("User-Agent", systemImage: "network") {
+			_isUserAgentPresented = true
+		}
 		Button(.localized("Copy"), systemImage: "doc.on.clipboard") {
 			UIPasteboard.general.string = source.sourceURL?.absoluteString
 		}

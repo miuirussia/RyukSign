@@ -30,7 +30,7 @@ struct SettingsView: View {
     }
 
     private let _donationsUrl = "https://buymeacoffee.com/axryuk"
-    private let _githubUrl = "https://github.com/faroukbmiled/RyukSign"
+    private let _githubUrl = "https://github.com/miuirussia/RyukSign"
 
     @State private var _search = ""
     @State private var _route: SettingsRoute? = SettingsRoute(page: .about)

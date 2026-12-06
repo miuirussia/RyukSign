@@ -21,7 +21,7 @@ struct SourcesAddView: View {
 		let filtered = recommendedSourcesData
 			.filter { (url, data) in
 				let id = data.id ?? url.absoluteString
-				return !Storage.shared.sourceExists(id)
+				return !Storage.shared.sourceExists(id, url: url)
 			}
 			.sorted { lhs, rhs in
 				let lhsName = lhs.data.name ?? ""
@@ -33,7 +33,7 @@ struct SourcesAddView: View {
 
 	@State var recommendedSourcesData: [(url: URL, data: ASRepository)] = []
 	let recommendedSources: [URL] = [
-		"https://raw.githubusercontent.com/faroukbmiled/RyukSign/refs/heads/main/app-repo.json",
+		"https://raw.githubusercontent.com/miuirussia/RyukSign/refs/heads/main/app-repo.json",
 		"https://raw.githubusercontent.com/claration/Feather/refs/heads/main/app-repo.json",
 		"https://raw.githubusercontent.com/Aidoku/Aidoku/altstore/apps.json",
 		"https://github.com/chachillie/Flycast-iOS/raw/main/flycast-ios.json",
@@ -55,20 +55,11 @@ struct SourcesAddView: View {
 	@State var ryukReposCount: Int = 0
 	@State var ryukReposFetchError: String? = nil
 
-	// MARK: - Premium RyukSign API
-	@State var _showPremiumKeyPrompt = false
-	@State var _premiumAPIKey = ""
-	@State var _isValidatingAPIKey = false
-	@State var _showPremiumError = false
-	@State var _premiumErrorMessage = ""
-	@State private var _showResetConfirmation = false
-	@State private var _showRestorePrompt = false
-	@ObservedObject var _premium = PremiumManager.shared
-
 	@State private var _isImporting = false
 	@State var _isAddingRyukRepos = false
-	@State private var _isSavingSource = false
+	@State var _isSavingSource = false
 	@State private var _sourceURL = ""
+	@State var _userAgent = SourceUserAgent.Selection()
 	@State private var _showRyukErrorAlert = false
 
 	// MARK: Body
@@ -87,54 +78,13 @@ struct SourcesAddView: View {
 				} message: {
 					Text(ryukReposFetchError ?? .localized("An unknown error occurred"))
 				}
-				.alert("Premium Access", isPresented: $_showPremiumKeyPrompt) {
-					TextField("RYK-XXXX-XXXX-XXXX", text: $_premiumAPIKey)
-						.textInputAutocapitalization(.characters)
-						.autocorrectionDisabled()
-						.font(.system(.body, design: .monospaced))
-
-					Button("Redeem Key") {
-						_validatePremiumAPIKey()
-					}
-					.disabled(_premiumAPIKey.isEmpty || _isValidatingAPIKey)
-
-					Button("Cancel", role: .cancel) {
-						_premiumAPIKey = ""
-					}
-				} message: {
-					Text("Enter your RyukSign API key to unlock premium repositories.")
-				}
-				.alert("Error", isPresented: $_showPremiumError) {
-					Button("Contact \(RyukSignAPI.telegramUsername)") {
-						RyukSignAPI.openTelegram()
-					}
-					Button("OK", role: .cancel) { }
-				} message: {
-					Text(_premiumErrorMessage)
-				}
-				.alert("Reset Premium?", isPresented: $_showResetConfirmation) {
-					Button("Reset", role: .destructive) {
-						_resetPremium()
-					}
-					Button("Cancel", role: .cancel) { }
-				} message: {
-					Text("This will remove all RyukSign premium repositories and clear your activation. You will need a new key to reactivate.")
-				}
-				.alert("Premium Found", isPresented: $_showRestorePrompt) {
-					Button("Restore") {
-						_restorePremium()
-					}
-					Button("No Thanks", role: .destructive) {
-						RyukSignAPI.clearPremiumIdentity()
-					}
-				} message: {
-					Text("A previous RyukSign premium activation was found on this device. Would you like to restore your premium repositories?")
-				}
 				.task {
-					RyukSignAPI.migrateIfNeeded()
-					_premium.refresh()
-					await _fetchRecommendedRepositories()
 					await _fetchRyukReposList()
+				}
+				.task(id: _userAgent) {
+					try? await Task.sleep(nanoseconds: 300_000_000)
+					guard !Task.isCancelled else { return }
+					await _fetchRecommendedRepositories()
 				}
 		}
 	}
@@ -146,8 +96,8 @@ struct SourcesAddView: View {
 	var formContent: some View {
 		Form {
 			sourceURLSection
+			SourceUserAgentSection(selection: $_userAgent)
 			importExportSection
-			premiumRyukSignSection
 			ryukReposSection
 			displaySection
 			featuredSection
@@ -181,6 +131,7 @@ struct SourcesAddView: View {
 					}
 				}
 			}
+				.disabled(_isImporting || !_userAgent.isValid)
 
 			Button(.localized("Export"), systemImage: "doc.on.doc") {
 				let sources = Storage.shared.getSources()
@@ -195,101 +146,6 @@ struct SourcesAddView: View {
 			}
 		} footer: {
 			Text(.localized("Supports importing from KravaSign/MapleSign and ESign."))
-		}
-	}
-
-	@ViewBuilder
-	var premiumRyukSignSection: some View {
-		Section {
-			if _premium.isActive {
-				NavigationLink {
-					PremiumSettingsView()
-				} label: {
-					HStack {
-						Image(systemName: "crown.fill")
-							.foregroundColor(.yellow)
-						VStack(alignment: .leading, spacing: 2) {
-							Text("Premium RyukSign")
-								.font(.headline)
-								.foregroundColor(.primary)
-							Text("Premium activated")
-								.font(.caption)
-								.foregroundColor(.green)
-						}
-						Spacer()
-						Image(systemName: "checkmark.seal.fill")
-							.foregroundColor(.green)
-					}
-				}
-				.swipeActions(edge: .trailing) {
-					Button("Reset", role: .destructive) {
-						_showResetConfirmation = true
-					}
-				}
-			} else {
-				Button(action: {
-					if RyukSignAPI.hasStoredPremiumButNotLocal {
-						_showRestorePrompt = true
-					} else {
-						_premiumAPIKey = ""
-						_showPremiumKeyPrompt = true
-					}
-				}) {
-					HStack {
-						Image(systemName: "crown.fill")
-							.foregroundColor(.yellow)
-						VStack(alignment: .leading, spacing: 2) {
-							Text("Premium RyukSign")
-								.font(.headline)
-								.foregroundColor(.primary)
-							Text("Redeem API key for premium repos")
-								.font(.caption)
-								.foregroundColor(.secondary)
-						}
-						Spacer()
-						if _isValidatingAPIKey {
-							ProgressView()
-								.scaleEffect(0.8)
-						} else {
-							Image(systemName: "key.fill")
-								.foregroundColor(.secondary)
-								.font(.caption)
-						}
-					}
-					.contentShape(Rectangle())
-				}
-				.buttonStyle(PlainButtonStyle())
-				.disabled(_isValidatingAPIKey)
-			}
-
-			Button(action: {
-				RyukSignAPI.openTelegram()
-			}) {
-				HStack {
-					Image(systemName: "paperplane.fill")
-						.foregroundColor(.blue)
-					VStack(alignment: .leading, spacing: 2) {
-						Text("Get a Key")
-							.font(.headline)
-							.foregroundColor(.primary)
-						Text("\(RyukSignAPI.contactSuffix)")
-							.font(.caption)
-							.foregroundColor(.secondary)
-					}
-					Spacer()
-					Image(systemName: "arrow.up.right")
-						.foregroundColor(.secondary)
-						.font(.caption)
-				}
-				.contentShape(Rectangle())
-			}
-			.buttonStyle(PlainButtonStyle())
-		} footer: {
-			if _premium.isActive {
-				Text("Tap to manage premium options, or swipe left to reset.")
-			} else {
-				Text("API keys are single-use.")
-			}
 		}
 	}
 
@@ -348,12 +204,9 @@ struct SourcesAddView: View {
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(PlainButtonStyle())
-			.disabled(_premium.isActive || _isAddingRyukRepos || (ryukReposCount == 0 && ryukReposFetchError == nil))
-			.opacity(_premium.isActive ? 0.4 : 1.0)
+				.disabled(_isAddingRyukRepos || !_userAgent.isValid || (ryukReposCount == 0 && ryukReposFetchError == nil))
 		} footer: {
-			if _premium.isActive {
-				Text("Already included in your premium repositories.")
-			} else if let error = ryukReposFetchError {
+			if let error = ryukReposFetchError {
 				Text(error)
 					.foregroundColor(.red)
 			} else {
@@ -385,18 +238,11 @@ struct SourcesAddView: View {
 							iconUrl: source.currentIconURL
 						)
 						Button {
-							Storage.shared.addSource(url, repository: source) { error in
-								_refreshFilteredRecommendedSourcesData()
-								if let error = error {
-									Toast.error(error.localizedDescription, duration: .sticky)
-								} else {
-									let sourceName = source.name ?? .localized("Repository")
-									Toast.success(.localized("Successfully added %@", arguments: sourceName))
-								}
-							}
+							_addFeaturedSource(url)
 						} label: {
 							NBButton(.localized("Add"), systemImage: "arrow.down", style: .text)
 						}
+						.disabled(_isSavingSource || !_userAgent.isValid)
 					}
 				}
 			} footer: {
@@ -413,7 +259,8 @@ struct SourcesAddView: View {
 			NBToolbarButton(
 				.localized("Save"),
 				style: .text,
-				placement: .confirmationAction
+				placement: .confirmationAction,
+				isDisabled: !_sourceURL.isEmpty && !_userAgent.isValid
 			) {
 				if _sourceURL.isEmpty {
 					dismiss()
@@ -421,7 +268,7 @@ struct SourcesAddView: View {
 				}
 
 				_isSavingSource = true
-				FR.handleSource(_sourceURL, showAlerts: false) { result in
+				FR.handleSource(_sourceURL, showAlerts: false, userAgent: _userAgent) { result in
 					_isSavingSource = false
 					switch result {
 					case .success(let sourceName):
