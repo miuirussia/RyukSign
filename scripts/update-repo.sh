@@ -18,7 +18,7 @@ fi
 release_info=$(curl "$@" "$release_endpoint")
 printf '%s' "$release_info" | jq -e '.draft == false and .prerelease == false' >/dev/null
 asset=$(printf '%s' "$release_info" | jq -ce '[.assets[] | select(.name == "RyukSign.ipa")] | first // error("Release has no RyukSign.ipa asset")')
-version=$(printf '%s' "$release_info" | jq -er '.tag_name | ltrimstr("v") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')
+version=$(printf '%s' "$release_info" | jq -er '.tag_name | ltrimstr("v") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-r[1-9][0-9]*)?$"))')
 
 json_file=app-repo.json
 tmp_file=$(mktemp "${json_file}.XXXXXX")
@@ -43,9 +43,10 @@ jq --arg repo "$release_repo" --arg branch "$repo_branch" \
             size: .size,
             downloadURL: .downloadURL
         }] |
-            map(select(.version | strings | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))) |
+            map(select(.version | strings | test("^[0-9]+\\.[0-9]+\\.[0-9]+(-r[1-9][0-9]*)?$"))) |
             unique_by(.version) |
-            sort_by(.version | split(".") | map(tonumber)) | reverse) |
+            sort_by(.version | capture("^(?<base>[0-9]+\\.[0-9]+\\.[0-9]+)(-r(?<revision>[1-9][0-9]*))?$") |
+                (.base | split(".") | map(tonumber)) + [(.revision // "0" | tonumber)]) | reverse) |
         .versions[0] as $current |
         .version = $current.version |
         .versionDate = $current.date |

@@ -1,6 +1,294 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Retry Cancellation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Cancellation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторить отмену"
+          }
+        }
+      }
+    },
+    "Waiting for the server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the server"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание сервера"
+          }
+        }
+      }
+    },
+    "Cancel Update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Update"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить обновление"
+          }
+        }
+      }
+    },
+    "Couldn't cancel the server update. Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't cancel the server update. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось отменить обновление на сервере. Повторите попытку."
+          }
+        }
+      }
+    },
+    "The server update was cancelled.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server update was cancelled."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновление на сервере отменено."
+          }
+        }
+      }
+    },
+    "The prepared update has expired. Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The prepared update has expired. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Срок хранения подготовленного обновления истёк. Повторите попытку."
+          }
+        }
+      }
+    },
+    "The server restarted during the update. Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server restarted during the update. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер перезапустился во время подготовки обновления. Повторите попытку."
+          }
+        }
+      }
+    },
+    "The server update is still running. Try again to resume waiting.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server update is still running. Try again to resume waiting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер ещё готовит обновление. Повторите попытку, чтобы продолжить ожидание."
+          }
+        }
+      }
+    },
+    "The updater server returned an invalid response.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The updater server returned an invalid response."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер обновлений вернул некорректный ответ."
+          }
+        }
+      }
+    },
+    "Your updater token is invalid or expired. Replace it in Update settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your updater token is invalid or expired. Replace it in Update settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Токен обновлений недействителен или просрочен. Замените его в настройках обновлений."
+          }
+        }
+      }
+    },
+    "Add your iOS Patch Engine token in Update settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add your iOS Patch Engine token in Update settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавьте токен iOS Patch Engine в настройках обновлений."
+          }
+        }
+      }
+    },
+    "Couldn't save the updater token in Keychain.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the updater token in Keychain."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить токен обновлений в Связке ключей."
+          }
+        }
+      }
+    },
+    "Enter a valid iOS Patch Engine token.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid iOS Patch Engine token."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите корректный токен iOS Patch Engine."
+          }
+        }
+      }
+    },
+    "Generate a signing token in your iOS Patch Engine account. It is stored in this device's Keychain. Save an empty value to remove it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generate a signing token in your iOS Patch Engine account. It is stored in this device's Keychain. Save an empty value to remove it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создайте токен подписи в своём аккаунте iOS Patch Engine. Он хранится в Связке ключей этого устройства. Чтобы удалить токен, сохраните пустое значение."
+          }
+        }
+      }
+    },
+    "Token saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Токен сохранён"
+          }
+        }
+      }
+    },
+    "Save Token": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Token"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить токен"
+          }
+        }
+      }
+    },
+    "API Token": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Token"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-токен"
+          }
+        }
+      }
+    },
+    "iOS Patch Engine": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS Patch Engine"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS Patch Engine"
+          }
+        }
+      }
+    },
     "%@ app extension." : {
       "localizations" : {
         "ar" : {

@@ -27,11 +27,14 @@ struct SelfUpdateRelease: Identifiable, Equatable {
 	let isPrerelease: Bool
 	let isSemver: Bool
 
-	var isInstalled: Bool { SelfUpdateManager.compare(version, Bundle.main.version) == .orderedSame }
+	var isInstalled: Bool { SelfUpdateManager.compare(version, Bundle.main.ryukSignVersion) == .orderedSame }
 }
 
 enum SelfUpdatePhase: Equatable {
 	case idle
+	case queued
+	case serverDownloading
+	case uploading
 	case downloading(Double)
 	case importing
 	case signing
@@ -50,6 +53,8 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	@Published var phase: SelfUpdatePhase = .idle
 	@Published var installProgress: Double = 0
 	@Published var presentUpdatePrompt = false
+	@Published private(set) var isCancellingServerUpdate = false
+	@Published private(set) var didFailServerCancellation = false
 
 	private let _repo = "miuirussia/RyukSign"
 	private let _perPage = 30
@@ -64,6 +69,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	private var _downloadContinuation: CheckedContinuation<URL, Error>?
 	private var _progressHandler: ((Double) -> Void)?
 	private var _flow: Task<Void, Never>?
+	@MainActor private lazy var _serverClient = SelfUpdateServerClient()
 
 	private override init() {
 		super.init()
@@ -98,10 +104,22 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			let base = (dict["ServerBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
 			!base.isEmpty
 		else { return nil }
-		return URL(string: base)
+		return SelfUpdateServerClient.baseURL(base)
 	}
 
 	var isServerConfigured: Bool { serverBaseURL != nil }
+	var serverToken: String { serverBaseURL.flatMap { SelfUpdateTokenStore.read(server: $0) } ?? "" }
+
+	func saveServerToken(_ value: String) throws {
+		guard let server = serverBaseURL else { return }
+		let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard token.utf8.count <= 512, token.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }) else {
+			throw NSError(domain: "SelfUpdate", code: -7,
+				userInfo: [NSLocalizedDescriptionKey: String.localized("Enter a valid iOS Patch Engine token.")])
+		}
+		try SelfUpdateTokenStore.write(token, server: server)
+		objectWillChange.send()
+	}
 
 	var hasPairing: Bool {
 		FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile())
@@ -109,7 +127,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 
 	var canSelfInstall: Bool {
 		switch method {
-		case .server: return isServerConfigured
+		case .server: return isServerConfigured && !serverToken.isEmpty
 		case .idevice: return hasPairing
 		}
 	}
@@ -145,8 +163,10 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 
 		do {
 			let releases = try await fetchReleases(page: 1)
-			latest = releases.first { !$0.isPrerelease } ?? releases.first
-			latestSemver = releases.first { $0.isSemver && !$0.isPrerelease }
+			latestSemver = releases.filter { $0.isSemver && !$0.isPrerelease }.max {
+				Self.compare($0.version, $1.version) == .orderedAscending
+			}
+			latest = latestSemver ?? releases.first { !$0.isPrerelease } ?? releases.first
 			UserDefaults.standard.set(Date(), forKey: Keys.lastCheck)
 			recomputeAvailable()
 		} catch {
@@ -155,8 +175,8 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	}
 
 	private func recomputeAvailable() {
-		guard let candidate = latestSemver, Self.isSemver(Bundle.main.version) else { available = nil; return }
-		let isNewer = SelfUpdateManager.compare(candidate.version, Bundle.main.version) == .orderedDescending
+		guard let candidate = latestSemver, Self.isSemver(Bundle.main.ryukSignVersion) else { available = nil; return }
+		let isNewer = SelfUpdateManager.compare(candidate.version, Bundle.main.ryukSignVersion) == .orderedDescending
 		available = (isNewer && !ignoredVersions.contains(candidate.version)) ? candidate : nil
 	}
 
@@ -213,22 +233,16 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	}
 
 	static func isSemver(_ version: String) -> Bool {
-		version.range(of: #"^\d+(\.\d+)+$"#, options: .regularExpression) != nil
+		RyukSignVersion(version) != nil
 	}
 
 	// MARK: - Version compare
 
 	static func compare(_ a: String, _ b: String) -> ComparisonResult {
-		func parts(_ s: String) -> [Int] {
-			s.split(whereSeparator: { $0 == "." || $0 == "-" }).map { Int($0) ?? 0 }
+		guard let lhs = RyukSignVersion(a), let rhs = RyukSignVersion(b) else {
+			return a.compare(b, options: .numeric)
 		}
-		let l = parts(a), r = parts(b)
-		for i in 0..<max(l.count, r.count) {
-			let lv = i < l.count ? l[i] : 0
-			let rv = i < r.count ? r[i] : 0
-			if lv != rv { return lv < rv ? .orderedAscending : .orderedDescending }
-		}
-		return .orderedSame
+		return lhs == rhs ? .orderedSame : (lhs < rhs ? .orderedAscending : .orderedDescending)
 	}
 
 	// MARK: - Install
@@ -236,14 +250,21 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	/// One cancellable task per run, cancelling on sheet dismiss stops the poll republishing
 	@MainActor
 	func beginUpdate(to release: SelfUpdateRelease) {
-		_flow?.cancel()
-		_flow = Task { await performUpdate(to: release) }
+		guard !isCancellingServerUpdate else { return }
+		didFailServerCancellation = false
+		let previous = _flow
+		previous?.cancel()
+		_flow = Task {
+			await previous?.value
+			guard !Task.isCancelled else { return }
+			await performUpdate(to: release)
+		}
 	}
 
 	@MainActor
 	func endFlow() {
+		guard !isCancellingServerUpdate else { return }
 		_flow?.cancel()
-		_flow = nil
 		if case .failed = phase {} else {
 			phase = .idle
 			installProgress = 0
@@ -251,10 +272,31 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	}
 
 	@MainActor
+	func cancelServerUpdate() async {
+		guard !isCancellingServerUpdate, let server = serverBaseURL else { return }
+		isCancellingServerUpdate = true
+		defer { isCancellingServerUpdate = false }
+		let token = serverToken
+		_flow?.cancel()
+		if let flow = _flow { await flow.value }
+		_flow = nil
+		do {
+			try await _serverClient.cancel(server: server, token: token)
+			didFailServerCancellation = false
+			phase = .idle
+		} catch {
+			didFailServerCancellation = true
+			phase = .failed(.localized("Couldn't cancel the server update. Try again."))
+		}
+	}
+
+	@MainActor
 	func performUpdate(to release: SelfUpdateRelease) async {
 		guard canSelfInstall else {
 			let message: String = method == .server
-				? .localized("The updater server isn't available in this build.")
+				? (isServerConfigured
+					? .localized("Add your iOS Patch Engine token in Update settings.")
+					: .localized("The updater server isn't available in this build."))
 				: .localized("IDevice updates need a pairing file. Set it up in Installation settings, or switch to Server.")
 			phase = .failed(message)
 			return
@@ -288,6 +330,14 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			phase = .idle
 		} catch let error as URLError where error.code == .cancelled {
 			phase = .idle
+		} catch let error as SelfUpdateServerClient.Failure {
+			let message: String
+			switch error {
+			case .server(let status, let code): message = Self.serverErrorMessage(status: status, code: code)
+			case .invalidResponse: message = .localized("The updater server returned an invalid response.")
+			case .timedOut: message = .localized("The server update is still running. Try again to resume waiting.")
+			}
+			phase = .failed(message)
 		} catch {
 			let reason = Self.describe(error)
 			Logger.misc.error("Self-update failed: \(reason)")
@@ -312,31 +362,24 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	@MainActor
 	private func installViaServer(release: SelfUpdateRelease, certificate: CertificatePair) async throws -> Bool {
 		phase = .signing
-		let installURL = try await requestServerSign(version: release.version, certificate: certificate)
+		let update = try await requestServerSign(release: release, certificate: certificate)
+		try Task.checkCancellation()
+		guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+		let before = InstalledAppState.current(for: bundleID)
+		let expectedBase = RyukSignVersion(release.version)?.base ?? release.version
 		phase = .installing
-		guard await UIApplication.shared.open(installURL) else { return false }
-		return await pollInstallProgress()
-	}
-
-	/// True once the OTA install begins; false if it never starts (prompt dismissed) so the UI can reset.
-	@MainActor
-	private func pollInstallProgress() async -> Bool {
-		guard let bundleId = Bundle.main.bundleIdentifier else { return false }
-		var started = false
-		var ticks = 0
-		while ticks < 2400 && !Task.isCancelled {
-			let raw = UIApplication.installProgress(for: bundleId) ?? 0
-			if raw > 0 { started = true }
-			_setInstallProgress(started ? min(1, max(0, (raw - 0.6) / 0.3)) : 0)
-			if started && raw == 0 {
-				_setInstallProgress(1)
-				return true
-			}
-			if !started && ticks > 160 { return false }
-			ticks += 1
-			try? await Task.sleep(nanoseconds: 250_000_000)
-		}
-		return started
+		guard await UIApplication.shared.open(update.installURL) else { return false }
+		let installed = try await SelfUpdateInstallWait.wait(
+			progress: { UIApplication.installProgress(for: bundleID) },
+			isInstalled: {
+				guard let before, let current = InstalledAppState.current(for: bundleID) else { return false }
+				return current.version == expectedBase && current != before
+			},
+			onProgress: { self._setInstallProgress($0) }
+		)
+		try Task.checkCancellation()
+		if installed { _serverClient.complete(update) }
+		return installed
 	}
 
 	private func _setInstallProgress(_ value: Double) {
@@ -345,6 +388,9 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 
 	@MainActor
 	private func installViaIDevice(release: SelfUpdateRelease, certificate: CertificatePair) async throws {
+		guard let version = RyukSignVersion(release.version) else {
+			throw SelfUpdateServerClient.Failure.server(400, "bad_version")
+		}
 		guard let url = release.downloadURL else {
 			throw NSError(domain: "SelfUpdate", code: -1,
 						  userInfo: [NSLocalizedDescriptionKey: String.localized("This release has no downloadable IPA.")])
@@ -362,11 +408,32 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 		// A self-update must not leave its temp import/signed entries in the Library, whatever the outcome.
 		var scratch: [AppInfoPresentable] = [imported]
 		defer { scratch.forEach { Storage.shared.deleteApp(for: $0) } }
+		guard let app = Storage.shared.getAppDirectory(for: imported) else {
+			throw SelfUpdateServerClient.Failure.server(400, "invalid_ipa_url")
+		}
+		try version.writeMetadata(to: app)
+		if let server = serverBaseURL {
+			let config = try PropertyListSerialization.data(fromPropertyList: [
+				"ConfigVersion": 1, "ServerBaseURL": server.absoluteString
+			], format: .xml, options: 0)
+			try config.write(to: app.appendingPathComponent("SelfUpdateConfig.plist"), options: .atomic)
+		}
 
 		phase = .signing
 		var options = OptionsManager.shared.options
 		options.appIdentifier = Bundle.main.bundleIdentifier
-		options.appVersion = release.version
+		options.appVersion = version.base
+		// Self-update metadata must survive user signing presets, including plist overrides/removals.
+		var overrides = options.infoPlistOverrideDict
+		overrides["CFBundleShortVersionString"] = version.base
+		overrides["RyukSignRevision"] = version.revision
+		if let build = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+			overrides["CFBundleVersion"] = build
+		}
+		options.infoPlistOverrideDict = overrides
+		options.infoPlistRemovals = options.infoPlistRemovals?.filter {
+			!["CFBundleShortVersionString", "CFBundleVersion", "RyukSignRevision"].contains($0)
+		}
 		let signed = try await withCheckedThrowingContinuation { (c: CheckedContinuation<Signed, Error>) in
 			FR.signPackageFile(imported, using: options, icon: nil, certificate: certificate) { result in
 				c.resume(with: result)
@@ -389,96 +456,51 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 
 	// MARK: - Server signing
 
-	private func requestServerSign(version: String, certificate: CertificatePair) async throws -> URL {
-		guard let base = serverBaseURL else {
-			throw NSError(domain: "SelfUpdate", code: -4,
-						  userInfo: [NSLocalizedDescriptionKey: String.localized("The updater server isn't available in this build.")])
+	@MainActor
+	private func requestServerSign(release: SelfUpdateRelease, certificate: CertificatePair) async throws -> SelfUpdateServerClient.PreparedUpdate {
+		guard let server = serverBaseURL else {
+			throw SelfUpdateServerClient.Failure.server(400, "server_not_configured")
+		}
+		guard let ipaURL = release.downloadURL, ipaURL.scheme?.lowercased() == "https" else {
+			throw SelfUpdateServerClient.Failure.server(400, "invalid_ipa_url")
 		}
 		guard
 			let p12URL = Storage.shared.getFile(.certificate, from: certificate),
 			let provisionURL = Storage.shared.getFile(.provision, from: certificate),
-			let p12Data = try? Data(contentsOf: p12URL),
-			let provisionData = try? Data(contentsOf: provisionURL)
-		else {
-			throw NSError(domain: "SelfUpdate", code: -5,
-						  userInfo: [NSLocalizedDescriptionKey: String.localized("Selected certificate files are missing.")])
+			var p12 = try? Data(contentsOf: p12URL),
+			var provision = try? Data(contentsOf: provisionURL)
+		else { throw SelfUpdateServerClient.Failure.server(400, "missing_p12") }
+		defer {
+			p12.resetBytes(in: 0..<p12.count)
+			provision.resetBytes(in: 0..<provision.count)
 		}
-
-		let boundary = "RyukSign-\(UUID().uuidString)"
-		var body = Data()
-		func field(_ name: String, _ value: String) {
-			body.append("--\(boundary)\r\n")
-			body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
-			body.append("\(value)\r\n")
-		}
-		func file(_ name: String, _ filename: String, _ data: Data) {
-			body.append("--\(boundary)\r\n")
-			body.append("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\n")
-			body.append("Content-Type: application/octet-stream\r\n\r\n")
-			body.append(data)
-			body.append("\r\n")
-		}
-
-		field("version", version)
-		field("bundleId", Bundle.main.bundleIdentifier ?? "")
-		field("p12password", certificate.password ?? "")
-		file("p12", "certificate.p12", p12Data)
-		file("provision", "profile.mobileprovision", provisionData)
-		body.append("--\(boundary)--\r\n")
-
-		var request = URLRequest(url: base.appendingPathComponent("ryuksign/sign"))
-		request.httpMethod = "POST"
-		request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-
-		var lastError: Error = NSError(domain: "SelfUpdate", code: -6,
-									   userInfo: [NSLocalizedDescriptionKey: String.localized("The updater server returned no install link.")])
-
-		for attempt in 0..<2 {
-			let data: Data, response: URLResponse
-			do {
-				(data, response) = try await URLSession.shared.upload(for: request, from: body)
-			} catch {
-				lastError = error
-				if attempt == 0 { try? await Task.sleep(nanoseconds: 2_000_000_000); continue }
-				throw error
+		return try await _serverClient.prepare(server: server, token: serverToken, ipaURL: ipaURL,
+			version: release.version, bundleID: Bundle.main.bundleIdentifier ?? "",
+			p12: p12, provision: provision, password: certificate.password ?? "") { [weak self] status in
+			switch status {
+			case "queued": self?.phase = .queued
+			case "downloading": self?.phase = .serverDownloading
+			case "uploading": self?.phase = .uploading
+			default: self?.phase = .signing
 			}
-
-			let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-			let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-
-			if (200..<300).contains(status) {
-				guard let install = json?["install"] as? String, let url = URL(string: install) else {
-					throw NSError(domain: "SelfUpdate", code: -6,
-								  userInfo: [NSLocalizedDescriptionKey: String.localized("The updater server returned no install link.")])
-				}
-				return url
-			}
-
-			let rawBody = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
-			FileLogger.error("sign HTTP \(status): \(rawBody)", category: "update")
-			let code = json?["error"] as? String
-			lastError = NSError(domain: "SelfUpdate", code: status,
-								userInfo: [NSLocalizedDescriptionKey: Self.serverErrorMessage(status: status, code: code)])
-
-			let transient = [500, 502, 503].contains(status)
-			if transient && attempt == 0 {
-				try? await Task.sleep(nanoseconds: 2_000_000_000)
-				continue
-			}
-			throw lastError
 		}
-		throw lastError
 	}
 
 	private static func serverErrorMessage(status: Int, code: String?) -> String {
 		switch code {
-		case "unknown_version", "bad_version": return .localized("That version isn't a published release.")
+		case "invalid_token", "token_revoked", "token_expired": return .localized("Your updater token is invalid or expired. Replace it in Update settings.")
+		case "invalid_ipa_url": return .localized("This release has no downloadable IPA.")
+		case "interrupted": return .localized("The server restarted during the update. Try again.")
+		case "artifact_expired": return .localized("The prepared update has expired. Try again.")
+		case "cancelled": return .localized("The server update was cancelled.")
+		case "unknown_version", "bad_version", "version_mismatch": return .localized("That version isn't a published release.")
 		case "bad_cert": return .localized("Couldn't read your certificate. Check the certificate and its password.")
 		case "bad_provision", "missing_provision": return .localized("Couldn't read your provisioning profile.")
 		case "missing_p12": return .localized("Selected certificate files are missing.")
 		case "bundle_not_allowed": return .localized("This build isn't permitted by the updater server.")
 		case "rate_limited": return .localized("The updater is busy. Try again in a moment.")
 		default:
+			if status == 401 { return .localized("Your updater token is invalid or expired. Replace it in Update settings.") }
 			if status == 429 { return .localized("The updater is busy. Try again in a moment.") }
 			return .localized("The update couldn't be prepared. Please try again.")
 		}
@@ -524,11 +546,5 @@ extension SelfUpdateManager: URLSessionDownloadDelegate {
 		_downloadContinuation?.resume(throwing: error)
 		_downloadContinuation = nil
 		session.invalidateAndCancel()
-	}
-}
-
-private extension Data {
-	mutating func append(_ string: String) {
-		append(Data(string.utf8))
 	}
 }

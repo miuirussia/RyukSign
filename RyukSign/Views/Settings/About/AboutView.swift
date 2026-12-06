@@ -45,7 +45,7 @@ struct AboutView: View {
 
 					HStack(spacing: 4) {
 						Text(.localized("Version"))
-						Text(Bundle.main.version)
+						Text(Bundle.main.ryukSignVersion)
 					}
 					.font(.footnote)
 					.foregroundStyle(.secondary)

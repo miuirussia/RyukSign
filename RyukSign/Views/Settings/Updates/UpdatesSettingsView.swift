@@ -16,6 +16,9 @@ struct UpdatesSettingsView: View {
 	@AppStorage("Feather.selfUpdateMethod") private var _method: Int = 0
 
 	@State private var _selected: SelfUpdateRelease?
+	@State private var _token = ""
+	@State private var _tokenSaved = false
+	@State private var _tokenError: String?
 
 	private let _certificates = Storage.shared.getAllCertificates()
 
@@ -37,6 +40,7 @@ struct UpdatesSettingsView: View {
 		.task {
 			await _manager.check()
 		}
+		.onAppear { _token = _manager.serverToken }
 	}
 
 	// MARK: Status
@@ -46,7 +50,7 @@ struct UpdatesSettingsView: View {
 			HStack {
 				Text(.localized("Installed"))
 				Spacer()
-				Text(Bundle.main.version).foregroundStyle(.secondary)
+				Text(Bundle.main.ryukSignVersion).foregroundStyle(.secondary)
 			}
 			if let available = _manager.available {
 				HStack {
@@ -128,7 +132,40 @@ struct UpdatesSettingsView: View {
 				} footer: {
 					Text(.localized("IDevice updates need the loopback VPN connected. Enable LocalDevVPN, then update."))
 				}
-			} else if !_manager.isServerConfigured {
+			} else if let server = _manager.serverBaseURL {
+				Section {
+					LabeledContent(.localized("iOS Patch Engine")) {
+						Text(server.absoluteString)
+							.textSelection(.enabled)
+					}
+					SecureField(.localized("API Token"), text: $_token)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
+						.privacySensitive()
+						.onChange(of: _token) { _ in
+							_tokenSaved = false
+							_tokenError = nil
+						}
+					Button(.localized("Save Token")) {
+						do {
+							try _manager.saveServerToken(_token)
+							_tokenSaved = true
+							_tokenError = nil
+						} catch {
+							_tokenError = error.localizedDescription
+						}
+					}
+					if _tokenSaved {
+						Label(.localized("Token saved"), systemImage: "checkmark.circle")
+							.foregroundStyle(.secondary)
+					}
+					if let error = _tokenError {
+						Text(error).foregroundStyle(.red)
+					}
+				} footer: {
+					Text(.localized("Generate a signing token in your iOS Patch Engine account. It is stored in this device's Keychain. Save an empty value to remove it."))
+				}
+			} else {
 				Section {
 					Label(.localized("The updater server isn't available in this build."), systemImage: "exclamationmark.triangle.fill")
 						.font(.footnote)

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (for example 4.3.2); defaults to the project version'
+        description: 'Release version (for example 4.3.2-r1 or legacy 4.3.2); defaults to the project version and revision'
         required: false
         type: string
 
@@ -51,22 +51,25 @@ jobs:
           elif [[ -n "$INPUT_VERSION" ]]; then
             version="$INPUT_VERSION"
           else
-            version=$(xcodebuild -project RyukSign.xcodeproj -showBuildSettings -scheme RyukSign 2>/dev/null | awk '/ MARKETING_VERSION = / && !found { version = $3; found = 1 } END { print version }')
+            xcodebuild -project RyukSign.xcodeproj -showBuildSettings -scheme RyukSign -json > "$RUNNER_TEMP/ryuksign-build-settings.json"
+            python3 scripts/release_version.py < "$RUNNER_TEMP/ryuksign-build-settings.json" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a version like 4.3.2'; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          python3 scripts/release_version.py "$version" >> "$GITHUB_OUTPUT"
 
       - name: Check settings and release catalog
         run: |
           sh scripts/test-source-user-agent.sh
+          sh scripts/test-self-update-server.sh
+          sh scripts/test-release-version.sh
           python3 scripts/tests/test_update_repo.py
           python3 scripts/tests/test_release_version.py
 
       - name: Compile IPA
         env:
-          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
-        run: make MARKETING_VERSION="$RELEASE_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+          RELEASE_BASE: ${{ steps.metadata.outputs.base }}
+          RELEASE_REVISION: ${{ steps.metadata.outputs.revision }}
+        run: make MARKETING_VERSION="$RELEASE_BASE" RYUKSIGN_REVISION="$RELEASE_REVISION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
       - name: Verify IPA version
         env:

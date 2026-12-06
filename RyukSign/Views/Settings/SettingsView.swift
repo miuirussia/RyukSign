@@ -265,7 +265,7 @@ extension SettingsView {
 		### Device Information
 		- Device: `\(MobileGestalt().getStringForName("PhysicalHardwareNameString") ?? "Unknown")`
 		- iOS Version: `\(UIDevice.current.systemVersion)`
-		- App Version: `\(Bundle.main.version)`
+		- App Version: `\(Bundle.main.ryukSignVersion)`
 		
 		\(configurationSection)
 		

@@ -253,7 +253,7 @@ final class BackupManager {
 		let manifest = BackupManifest(
 			version: 2,
 			createdAt: Date(),
-			appVersion: Bundle.main.version,
+			appVersion: Bundle.main.ryukSignVersion,
 			contents: written,
 			includesTweaks: written.contains(.tweaks),
 			counts: counts,

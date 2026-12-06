@@ -17,13 +17,16 @@ struct SelfUpdateSheet: View {
 	@Environment(\.dismiss) private var dismiss
 
 	private var _isWorking: Bool {
+		if _manager.isCancellingServerUpdate { return true }
 		switch _manager.phase {
-		case .downloading, .importing, .signing, .installing, .done: return true
+		case .queued, .serverDownloading, .uploading, .downloading, .importing, .signing, .installing, .done: return true
 		default: return false
 		}
 	}
 
 	private var _locksDismiss: Bool {
+		if _manager.isCancellingServerUpdate { return true }
+		if _manager.method == .server { return false }
 		switch _manager.phase {
 		case .downloading, .importing, .signing: return true
 		default: return false
@@ -76,7 +79,7 @@ struct SelfUpdateSheet: View {
 					Text(release.title)
 						.font(.title3.bold())
 					HStack(spacing: 6) {
-						Text(Bundle.main.version)
+						Text(Bundle.main.ryukSignVersion)
 						Image(systemName: "arrow.right")
 							.font(.caption2)
 						Text(release.version)
@@ -152,6 +155,19 @@ struct SelfUpdateSheet: View {
 			.animation(.smooth(duration: 0.25), value: _statusText)
 
 			Spacer()
+
+			if _manager.method == .server {
+				switch _manager.phase {
+				case .queued, .serverDownloading, .signing, .uploading:
+					Button(.localized("Cancel Update"), role: .destructive) {
+						Task {
+							await _manager.cancelServerUpdate()
+						}
+					}
+					.disabled(_manager.isCancellingServerUpdate)
+				default: EmptyView()
+				}
+			}
 
 			if !_locksDismiss {
 				Button(.localized("Close")) {
@@ -247,9 +263,15 @@ struct SelfUpdateSheet: View {
 					Text(.localized("Close")).frame(maxWidth: .infinity)
 				}
 				Button {
-					_manager.beginUpdate(to: release)
+					if _manager.didFailServerCancellation {
+						Task { await _manager.cancelServerUpdate() }
+					} else {
+						_manager.beginUpdate(to: release)
+					}
 				} label: {
-					Text(.localized("Try Again")).frame(maxWidth: .infinity)
+					Text(_manager.didFailServerCancellation
+						 ? .localized("Retry Cancellation") : .localized("Try Again"))
+						.frame(maxWidth: .infinity)
 				}
 			}
 			.buttonStyle(.bordered)
@@ -258,8 +280,11 @@ struct SelfUpdateSheet: View {
 	}
 
 	private var _statusText: String {
+		if _manager.isCancellingServerUpdate { return .localized("Waiting for the server") }
 		switch _manager.phase {
-		case .downloading: return .localized("Downloading")
+		case .queued: return .localized("Waiting for the server")
+		case .downloading, .serverDownloading: return .localized("Downloading")
+		case .uploading: return .localized("Uploading")
 		case .importing: return .localized("Preparing")
 		case .signing: return .localized("Signing")
 		case .installing: return .localized("Installing")

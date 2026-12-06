@@ -24,6 +24,7 @@ Added in RyukSign:
 - **Downloads:** background downloads with Live Activities, Dynamic Island and an in-app overlay
 - **File Transfer:** upload IPAs and tweaks from a browser or mount over WebDAV, with optional password
 - **Updates:** see which Library apps have a newer version in your sources, pick or pin the source, or ignore an app
+- **Self-updates:** use an iOS Patch Engine server to download and sign RyukSign updates with your selected certificate, then install over OTA
 - **Sources:** offline copies that open instantly, favorites, sorting and combined news
 - Curated repositories and a configurable tab bar
 
@@ -55,15 +56,41 @@ open RyukSign.xcworkspace
 ## GitHub Actions
 
 Pushes to `main` and pull requests build an unsigned IPA artifact. To publish a release,
-run **Build and Release** manually with a version such as `4.3.2`, or push a matching
-`v4.3.2` tag. The workflow uploads `RyukSign.ipa` to this repository's release and
+run **Build and Release** manually with a version such as `4.3.2-r1`, or push a matching
+`v4.3.2-r1` tag. The workflow uploads `RyukSign.ipa` to this repository's release and
 updates `app-repo.json` on the default branch. The tag and manual release paths use
 the standard `GITHUB_TOKEN` with `contents: write`; a separate personal token is not
 required. Branch rules must allow the catalog commit.
 
+RyukSign revisions are stable releases: `4.3.2 < 4.3.2-r1 < 4.3.2-r2 < 4.3.2-r10`.
+The current project defaults are `MARKETING_VERSION=4.3.2` and `RYUKSIGN_REVISION=1`.
+Apple's `CFBundleShortVersionString` stays numeric (`4.3.2`); the app and its extensions
+store the revision separately in `RyukSignRevision`. The app displays and sends the
+full version (`4.3.2-r1`) to the signing API. Legacy base releases remain supported:
+a manual version such as `4.3.2` builds with revision `0`, and older apps with no
+revision metadata display the base version. An empty workflow version uses the
+project's base and revision. Local builds can override them with
+`make MARKETING_VERSION=4.3.2 RYUKSIGN_REVISION=1 CURRENT_PROJECT_VERSION=1`.
+
 The app checks releases in `miuirussia/RyukSign`. Source User-Agent settings are
 available when adding a source and from a source's context menu. Select **Feather**
 for iApps sources that return a web page to unrecognized clients.
+
+For server self-updates, configure the public HTTPS origin when patching or signing
+RyukSign in iOS Patch Engine. The engine embeds `SelfUpdateConfig.plist` before
+signing, including in subsequent server updates. Generate a signing API token in
+your engine account and save it under **Settings → RyukSign Updates → API Token**.
+The token stays in this device's Keychain, separately for each server. Each update
+sends the release IPA URL and the selected local certificate, profile and password
+to `POST /sign`; the token does not grant access to saved server certificates.
+Interrupted waiting resumes the same job when you retry. Closing the update sheet
+keeps the server job running; **Cancel Update** explicitly cancels it.
+
+Run `sh scripts/test-self-update-server.sh` on macOS to check authentication,
+request retries and resuming jobs without building the iOS app.
+Run `sh scripts/test-release-version.sh`, `python3 scripts/tests/test_release_version.py`
+and `python3 scripts/tests/test_update_repo.py` to check revision parsing, metadata,
+IPA verification and release catalog ordering.
 
 ## Contributing
 
