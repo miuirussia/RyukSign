@@ -22,8 +22,7 @@ concurrency:
 
 jobs:
   build:
-    # Official GitHub-hosted preview image: actions/runner-images#14404
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     permissions:
       contents: write
     outputs:
@@ -37,9 +36,10 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+          test "$(uname -m)" = x86_64
+          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
-          test "$(xcodebuild -version | awk '/^Xcode / { split($2, version, "."); print version[1] }')" -ge 27
+          test "$(xcodebuild -version | awk '/^Xcode / { print $2 }')" = 26.6
 
       - name: Set version
         id: metadata

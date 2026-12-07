@@ -42,7 +42,7 @@ Get the latest `.ipa` from [Releases](https://github.com/miuirussia/RyukSign/rel
 
 ## Building
 
-Requires Xcode 27. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
+Requires Xcode 26.6+. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
 
 ```bash
 git clone --recursive https://github.com/miuirussia/RyukSign.git

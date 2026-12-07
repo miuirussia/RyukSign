@@ -22,7 +22,7 @@ Any contributions should follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 #### Requirements
 
-- Xcode 27+
+- Xcode 26.6+
 - Swift 6.0
 - iOS 16.0 deployment target (note: simulator builds may need `IPHONEOS_DEPLOYMENT_TARGET=17.0` due to a SWCompression minimum-target quirk)
 
