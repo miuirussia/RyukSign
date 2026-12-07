@@ -57,11 +57,13 @@ class DownloadManager: NSObject, ObservableObject {
 	// `Any?` so the property carries no availability requirement (ActivityKit is 16.1+, app deploys to 16.0).
 	var downloadActivity: Any?
 
+	#if !targetEnvironment(macCatalyst)
 	@available(iOS 16.2, *)
 	var _downloadActivity: Activity<DownloadActivityAttributes>? {
 		get { downloadActivity as? Activity<DownloadActivityAttributes> }
 		set { downloadActivity = newValue }
 	}
+	#endif
 	var lastUpdateTime: Date = Date()
 	var updateThrottle: TimeInterval = 2.0
 
@@ -281,12 +283,14 @@ class DownloadManager: NSObject, ObservableObject {
 
 		endProgressTimer()
 
+		#if !targetEnvironment(macCatalyst)
 		if #available(iOS 16.2, *), let activity = _downloadActivity {
 			Task {
 				await activity.end(nil, dismissalPolicy: .immediate)
 			}
 			downloadActivity = nil
 		}
+		#endif
 
 		let saveGroup = DispatchGroup()
 		let deadline = DispatchTime.now() + .milliseconds(500)
@@ -407,6 +411,7 @@ class DownloadManager: NSObject, ObservableObject {
 		// Live Activities are the primary progress UI; only fall back to a local notification when
 		// they're genuinely unavailable. (Don't branch on `downloadActivity != nil` — it's
 		// momentarily false mid-creation, which would race a stray notification onscreen.)
+		#if !targetEnvironment(macCatalyst)
 		if #available(iOS 16.2, *), ActivityAuthorizationInfo().areActivitiesEnabled {
 			if downloadActivity == nil && !isCreatingLiveActivity {
 				startLiveActivityIfNeeded()
@@ -414,6 +419,7 @@ class DownloadManager: NSObject, ObservableObject {
 			UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["merged_download_progress"])
 			return
 		}
+		#endif
 
 		// Network downloads only — imports must not produce a stuck 0% notification.
 		let notifiableDownloads = activeDownloads.filter { !$0.onlyArchiving }
@@ -508,7 +514,7 @@ class DownloadManager: NSObject, ObservableObject {
 		id: String = UUID().uuidString,
 		appName: String? = nil,
 		appDescription: String? = nil,
-		userAgent: String? = nil,
+		userAgent: String? = SourceUserAgent.defaultValue(),
 		sourceAppID: String? = nil,
 		sourceURL: URL? = nil,
 		requestedVersion: String? = nil,
@@ -863,18 +869,19 @@ extension DownloadManager {
 	@discardableResult
 	func startDownload(
 		for app: ASRepository.App,
+		from source: String? = nil,
 		version: ASRepository.App.Version? = nil,
 		then action: AutoSignManager.Action? = nil
 	) -> Download? {
 		guard let url = version.map(\.downloadURL) ?? app.currentDownloadUrl else { return nil }
 
-		let userAgent = app.sourceURL.flatMap { SourceUserAgent.value(for: $0) }
+		let userAgent = app.sourceURL.flatMap { SourceUserAgent.value(for: $0) } ?? SourceUserAgent.defaultValue()
 		return startDownload(
 			from: url, id: app.currentUniqueId, appName: app.currentName,
 			appDescription: app.localizedDescription, userAgent: userAgent,
 			sourceAppID: app.currentUniqueId, sourceURL: app.sourceURL,
 			requestedVersion: version?.version ?? app.currentVersion,
-			origin: AppUpdateChecker.shared.origin(for: app, version: version?.version), action: action
+			origin: AppUpdateChecker.shared.origin(for: app, source: source, version: version?.version), action: action
 		)
 	}
 }

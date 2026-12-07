@@ -59,8 +59,12 @@ struct SourcesAddView: View {
 	@State var _isAddingRyukRepos = false
 	@State var _isSavingSource = false
 	@State private var _sourceURL = ""
-	@State var _userAgent = SourceUserAgent.Selection()
+	@State var _userAgent: String?
 	@State private var _showRyukErrorAlert = false
+
+	var _isUserAgentValid: Bool {
+		_userAgent.map { UserAgentSettings.validated($0) != nil } ?? true
+	}
 
 	// MARK: Body
 	var body: some View {
@@ -96,7 +100,6 @@ struct SourcesAddView: View {
 	var formContent: some View {
 		Form {
 			sourceURLSection
-			SourceUserAgentSection(selection: $_userAgent)
 			importExportSection
 			ryukReposSection
 			displaySection
@@ -111,9 +114,16 @@ struct SourcesAddView: View {
 			TextField(.localized("Enter Source URL"), text: $_sourceURL)
 				.keyboardType(.URL)
 				.textInputAutocapitalization(.never)
+			NavigationLink {
+				Form {
+					UserAgentOverrideSections(value: $_userAgent)
+				}
+				.navigationTitle(.localized("User-Agent"))
+			} label: {
+				LabeledContent(String.localized("User-Agent"), value: _userAgent == nil ? String.localized("Default") : .localized("Custom"))
+			}
 		} footer: {
-			Text(.localized("The only supported repositories are AltStore repositories."))
-			Text(verbatim: "[\(String.localized("Learn more about how to setup a repository..."))](https://faq.altstore.io/developers/make-a-source)")
+			Text((try? AttributedString(markdown: .localized("The only supported repositories are AltStore repositories.") + " [\(String.localized("Learn more about how to setup a repository..."))](https://faq.altstore.io/developers/make-a-source)")) ?? AttributedString())
 		}
 	}
 
@@ -131,7 +141,7 @@ struct SourcesAddView: View {
 					}
 				}
 			}
-				.disabled(_isImporting || !_userAgent.isValid)
+				.disabled(_isImporting || !_isUserAgentValid)
 
 			Button(.localized("Export"), systemImage: "doc.on.doc") {
 				let sources = Storage.shared.getSources()
@@ -204,7 +214,7 @@ struct SourcesAddView: View {
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(PlainButtonStyle())
-				.disabled(_isAddingRyukRepos || !_userAgent.isValid || (ryukReposCount == 0 && ryukReposFetchError == nil))
+				.disabled(_isAddingRyukRepos || !_isUserAgentValid || (ryukReposCount == 0 && ryukReposFetchError == nil))
 		} footer: {
 			if let error = ryukReposFetchError {
 				Text(error)
@@ -242,7 +252,7 @@ struct SourcesAddView: View {
 						} label: {
 							NBButton(.localized("Add"), systemImage: "arrow.down", style: .text)
 						}
-						.disabled(_isSavingSource || !_userAgent.isValid)
+						.disabled(_isSavingSource || !_isUserAgentValid)
 					}
 				}
 			} footer: {
@@ -260,7 +270,7 @@ struct SourcesAddView: View {
 				.localized("Save"),
 				style: .text,
 				placement: .confirmationAction,
-				isDisabled: !_sourceURL.isEmpty && !_userAgent.isValid
+				isDisabled: !_sourceURL.isEmpty && !_isUserAgentValid
 			) {
 				if _sourceURL.isEmpty {
 					dismiss()
@@ -268,7 +278,7 @@ struct SourcesAddView: View {
 				}
 
 				_isSavingSource = true
-				FR.handleSource(_sourceURL, showAlerts: false, userAgent: _userAgent) { result in
+				FR.handleSource(_sourceURL, showAlerts: false, userAgent: .init(value: _userAgent)) { result in
 					_isSavingSource = false
 					switch result {
 					case .success(let sourceName):

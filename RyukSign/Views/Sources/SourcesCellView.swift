@@ -20,7 +20,7 @@ struct SourcesCellView: View {
 	var isEditMode: Bool = false
 
 	@State private var _isExcluded: Bool = false
-	@State private var _isUserAgentPresented = false
+	@State private var _isEditingUserAgent = false
 
 	private var _sourceIdentifier: String {
 		source.identifier ?? source.sourceURL?.absoluteString ?? ""
@@ -36,6 +36,7 @@ struct SourcesCellView: View {
 				subtitle: _subtitle,
 				iconUrl: source.iconURL
 			)
+
 			if _isExcluded {
 				Image(systemName: "eye.slash")
 					.foregroundColor(.secondary)
@@ -50,7 +51,7 @@ struct SourcesCellView: View {
 			: nil
 		)
 		.onAppear { _isExcluded = RyukSignAPI.isSourceExcluded(_sourceIdentifier) }
-		.sheet(isPresented: $_isUserAgentPresented) {
+		.sheet(isPresented: $_isEditingUserAgent) {
 			SourceUserAgentView(source: source)
 				.adaptiveSheetSizing()
 		}
@@ -61,18 +62,24 @@ struct SourcesCellView: View {
 			cellContent
 				.swipeActions(edge: .leading) {
 					_favoriteAction()
+						.tint(.yellow)
 				}
 				.swipeActions {
-					_actions(for: source)
+					_deleteAction()
 					_excludeAction()
-					_contextActions(for: source)
+						.tint(.orange)
+					_copyAction()
 				}
 				.contextMenu {
 					_favoriteAction()
-					_contextActions(for: source)
+					_copyAction()
 					_excludeAction()
 					Divider()
-					_actions(for: source)
+					_deleteAction()
+					Divider()
+					Button(.localized("User-Agent"), systemImage: "network") {
+						_isEditingUserAgent = true
+					}
 				}
 		}
 	}
@@ -96,27 +103,20 @@ extension SourcesCellView {
 				systemImage: isFavorite ? "star.slash" : "star"
 			)
 		}
-		.tint(.yellow)
 	}
 
-	@ViewBuilder
-	private func _actions(for source: AltSource) -> some View {
+	private func _deleteAction() -> some View {
 		Button(.localized("Delete"), systemImage: "trash", role: .destructive) {
 			Storage.shared.trashSources([source])
 		}
 	}
 
-	@ViewBuilder
-	private func _contextActions(for source: AltSource) -> some View {
-		Button("User-Agent", systemImage: "network") {
-			_isUserAgentPresented = true
-		}
+	private func _copyAction() -> some View {
 		Button(.localized("Copy"), systemImage: "doc.on.clipboard") {
 			UIPasteboard.general.string = source.sourceURL?.absoluteString
 		}
 	}
 
-	@ViewBuilder
 	private func _excludeAction() -> some View {
 		Button {
 			let newValue = !_isExcluded
@@ -128,6 +128,5 @@ extension SourcesCellView {
 				systemImage: _isExcluded ? "eye" : "eye.slash"
 			)
 		}
-		.tint(.orange)
 	}
 }

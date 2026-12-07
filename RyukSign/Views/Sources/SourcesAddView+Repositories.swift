@@ -63,7 +63,7 @@ extension SourcesAddView {
 
 	// MARK: - Ryuk Repos Handler
 	func _addRyukRepos() {
-		guard _userAgent.isValid else {
+		guard _isUserAgentValid else {
 			_isAddingRyukRepos = false
 			return
 		}
@@ -75,7 +75,7 @@ extension SourcesAddView {
 
 		let userAgent = _userAgent
 		Task {
-			let fetched = await FR.fetchRepositories(from: ryukRepos, userAgent: userAgent)
+			let fetched = await FR.fetchRepositories(from: ryukRepos, userAgent: .init(value: userAgent))
 			let dict = Dictionary(fetched, uniquingKeysWith: { first, _ in first })
 
 			await MainActor.run {
@@ -83,7 +83,7 @@ extension SourcesAddView {
 					_isAddingRyukRepos = false
 					Toast.error(.localized("Failed to fetch repository data. Please check your connection and try again."), duration: .sticky)
 				} else {
-					Storage.shared.addSources(repos: dict, userAgent: userAgent) { error in
+					Storage.shared.addSources(repos: dict, userAgent: .init(value: userAgent)) { error in
 						if let error {
 							_isAddingRyukRepos = false
 							Toast.error(error.localizedDescription, duration: .sticky)
@@ -100,18 +100,18 @@ extension SourcesAddView {
 	}
 
 	func _addFeaturedSource(_ url: URL) {
-		guard _userAgent.isValid, !_isSavingSource else { return }
+		guard _isUserAgentValid, !_isSavingSource else { return }
 		_isSavingSource = true
 		let userAgent = _userAgent
 		Task {
-			let fetched = await FR.fetchRepositories(from: [url], userAgent: userAgent)
+			let fetched = await FR.fetchRepositories(from: [url], userAgent: .init(value: userAgent))
 			await MainActor.run {
 				_isSavingSource = false
 				guard let repository = fetched.first?.data else {
 					Toast.error(.localized("Failed to fetch repository data. Please check your connection and try again."), duration: .sticky)
 					return
 				}
-				Storage.shared.addSource(url, repository: repository, userAgent: userAgent) { error in
+				Storage.shared.addSource(url, repository: repository, userAgent: .init(value: userAgent)) { error in
 					_refreshFilteredRecommendedSourcesData()
 					if let error {
 						Toast.error(error.localizedDescription, duration: .sticky)
@@ -125,7 +125,7 @@ extension SourcesAddView {
 
 	func _fetchRecommendedRepositories() async {
 		let userAgent = _userAgent
-		let fetched = userAgent.isValid ? await FR.fetchRepositories(from: recommendedSources, userAgent: userAgent) : []
+		let fetched = _isUserAgentValid ? await FR.fetchRepositories(from: recommendedSources, userAgent: .init(value: userAgent)) : []
 		await MainActor.run {
 			guard !Task.isCancelled, userAgent == _userAgent else { return }
 			recommendedSourcesData = fetched
@@ -137,7 +137,7 @@ extension SourcesAddView {
 		_ code: String?,
 		competion: @escaping (Bool, Int) -> Void
 	) {
-		guard let code, _userAgent.isValid else {
+		guard let code, _isUserAgentValid else {
 			competion(false, 0)
 			return
 		}
@@ -151,7 +151,7 @@ extension SourcesAddView {
 
 		let userAgent = _userAgent
 		Task {
-			let fetched = await FR.fetchRepositories(from: repoUrls, userAgent: userAgent)
+			let fetched = await FR.fetchRepositories(from: repoUrls, userAgent: .init(value: userAgent))
 
 			let dict = Dictionary(fetched, uniquingKeysWith: { first, _ in first })
 
@@ -159,7 +159,7 @@ extension SourcesAddView {
 				if dict.isEmpty {
 					competion(false, 0)
 				} else {
-					Storage.shared.addSources(repos: dict, userAgent: userAgent) { error in
+					Storage.shared.addSources(repos: dict, userAgent: .init(value: userAgent)) { error in
 						competion(error == nil, error == nil ? dict.count : 0)
 					}
 				}

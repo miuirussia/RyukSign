@@ -35,9 +35,9 @@ struct AppUpdate { struct Candidate { let app: ASRepository.App }; let candidate
 struct AppUpdateChecker {
 	static let shared = Self()
 	static var omitsOrigins = false
-	func origin(for app: ASRepository.App, version: String?) -> AppOrigin? {
+	func origin(for app: ASRepository.App, source sourceID: String? = nil, version: String?) -> AppOrigin? {
 		guard !Self.omitsOrigins, let source = app.sourceURL else { return nil }
-		return AppOrigin(source: source.absoluteString, appID: nil, name: nil, version: version ?? app.currentVersion)
+		return AppOrigin(source: sourceID ?? source.absoluteString, appID: nil, name: nil, version: version ?? app.currentVersion)
 	}
 }
 final class AppNavigationManager {
@@ -54,7 +54,9 @@ final class AppNavigationManager {
 }
 enum SourceUserAgent {
 	static var values: [URL: String] = [:]
-	static func value(for url: URL) -> String? { values[url] }
+	static var custom: String?
+	static func defaultValue() -> String? { custom }
+	static func value(for url: URL) -> String? { values[url] ?? custom }
 }
 enum RyukSignAPI {
 	static func applyAuthHeaders(to request: inout URLRequest) {
@@ -226,7 +228,37 @@ struct SourceDownloadTests {
 	}
 
 	@MainActor
+	static func testGlobalUserAgentAndExplicitSource() {
+		let manager = DownloadManager()
+		let url = URL(string: "https://example.com/global.ipa")!
+		let source = URL(string: "https://example.com/global-source")!
+		let app = ASRepository.App(currentUniqueId: "global-app", sourceURL: source, currentDownloadUrl: url)
+		defer { SourceUserAgent.custom = nil; SourceUserAgent.values = [:] }
+
+		let original = manager.startDownload(from: url)
+		SourceUserAgent.custom = "Feather/2.9 FixtureNetwork"
+		let direct = manager.startDownload(from: url)
+		assert(direct !== original && direct.userAgent == SourceUserAgent.custom)
+		let sourced = manager.startDownload(for: app, from: "catalog-id")!
+		assert(sourced.origin?.source == "catalog-id")
+		assert(sourced.userAgent == SourceUserAgent.custom)
+		assert(manager._foregroundSession.requests.last?.value(forHTTPHeaderField: "User-Agent") == SourceUserAgent.custom)
+
+		SourceUserAgent.values[source] = "AltStore/2.0"
+		let overridden = manager.startDownload(for: app, from: "catalog-id")!
+		assert(overridden !== sourced && overridden.userAgent == "AltStore/2.0")
+
+		manager.record(original, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.downloads.removeAll { $0 === original }
+		manager.retry(manager.recent[0])
+		let retried = manager.downloads.last!
+		assert(retried.userAgent == nil && !retried.hasSourceAppOwner)
+		assert(manager._foregroundSession.requests.last?.value(forHTTPHeaderField: "User-Agent") == nil)
+	}
+
+	@MainActor
 	static func main() async throws {
+		testGlobalUserAgentAndExplicitSource()
 		testHistoryIDCollisions()
 		testSharedURLVersions()
 		testDefaultCallerDedup()

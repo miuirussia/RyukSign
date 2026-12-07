@@ -453,6 +453,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
     }
 	
 	private func _registerBackgroundTasks() {
+        #if !targetEnvironment(macCatalyst)
         if #available(iOS 19.0, *) {
             // BGContinuedProcessingTask: user-initiated download that starts foreground, continues backgrounded.
             BGTaskScheduler.shared.register(
@@ -463,6 +464,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
                 self._handleContinuedProcessing(task: continuedTask)
             }
         }
+        #endif
 
         // BGProcessingTask: scheduled background downloads (iOS 16+).
         BGTaskScheduler.shared.register(
@@ -480,6 +482,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
         }
     }
 	
+	#if !targetEnvironment(macCatalyst)
 	@available(iOS 19.0, *)
 	private func _handleContinuedProcessing(task: BGContinuedProcessingTask) {
         // Runs in background; DownloadManager already handles Live Activity updates.
@@ -516,6 +519,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
             task.setTaskCompleted(success: !wasExpired && DownloadManager.shared.downloads.isEmpty)
         }
     }
+	#endif
 
 	// iOS 17 and below.
 	private func _handleBackgroundDownload(task: BGProcessingTask) {
@@ -568,6 +572,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
     // iOS 19+: for active foreground downloads that may be backgrounded.
     @available(iOS 19.0, *)
     func submitContinuedProcessingTask() {
+        #if !targetEnvironment(macCatalyst)
         let activeDownloads = DownloadManager.shared.downloads.filter {
             $0.isActive || ($0.progress > 0 && $0.progress < 1.0)
         }
@@ -593,6 +598,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
         } catch {
             Logger.misc.error("Failed to submit BGContinuedProcessingTask: \(error.localizedDescription)")
         }
+        #endif
     }
 
 	private func _addDefaultCertificates() {

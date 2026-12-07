@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
 swiftc -module-cache-path "$test_dir/module-cache" RyukSign/Backend/Observable/SourceUserAgent.swift \
-    scripts/tests/SourceUserAgentTests.swift -o "$test_dir/source-user-agent-tests"
+    RyukSign/Utilities/UserAgentSettings.swift scripts/tests/SourceUserAgentTests.swift -o "$test_dir/source-user-agent-tests"
 "$test_dir/source-user-agent-tests"
 
 # Compile the production storage and download entry point with small platform stubs.

@@ -34,8 +34,16 @@ class UpdateRepositoryTests(unittest.TestCase):
                     {"name": "RyukSign.ipa", "size": 123456,
                      "browser_download_url": f"https://github.com/test-owner/fork/releases/download/v{version}/RyukSign.ipa"}]}
 
+    @staticmethod
+    def legacy_catalog():
+        catalog = json.loads((ROOT / "app-repo.json").read_text())
+        app = catalog["apps"][0]
+        app.update(version="4.3.0", versionDate="2026-12-02T03:07:32Z", size=100,
+                   downloadURL="https://example.com/4.3.0.ipa", versions=[])
+        return catalog
+
     def test_selected_release_and_fork_urls(self):
-        result, folder = self.run_update(self.release())
+        result, folder = self.run_update(self.release(), catalog=self.legacy_catalog())
         self.assertEqual(result.returncode, 0, result.stderr)
         catalog = json.loads((folder / "app-repo.json").read_text())
         app = catalog["apps"][0]
@@ -47,7 +55,7 @@ class UpdateRepositoryTests(unittest.TestCase):
         self.assertTrue((folder / "request-url").read_text().endswith("/repos/test-owner/fork/releases/tags/v4.3.2"))
 
     def test_history_is_preserved_and_current_version_not_duplicated(self):
-        result, folder = self.run_update(self.release())
+        result, folder = self.run_update(self.release(), catalog=self.legacy_catalog())
         self.assertEqual(result.returncode, 0, result.stderr)
         catalog = json.loads((folder / "app-repo.json").read_text())
         catalog["apps"][0]["versions"].append({

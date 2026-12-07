@@ -38,10 +38,22 @@ final class SourcesViewModel: ObservableObject {
 
 	@MainActor
 	func reloadSource(_ source: AltSource) async {
+		await reload([source])
+	}
+
+	@MainActor
+	func sourceID(for repository: ASRepository) -> String? {
+		sources.first { $0.value == repository }?.key.identifier
+	}
+
+	@MainActor
+	func reload(_ changed: [AltSource]) async {
 		while let running = currentFetchTask { await running.value }
-		guard !source.isDeleted, let url = source.sourceURL else { return }
-		SourceCache.remove(for: url, userAgent: SourceUserAgent.value(for: url))
-		sources.removeValue(forKey: source)
+		for source in changed where !source.isDeleted {
+			guard let url = source.sourceURL else { continue }
+			SourceCache.remove(for: url, userAgent: SourceUserAgent.value(for: url))
+			sources.removeValue(forKey: source)
+		}
 		lastLoadedKey = nil
 		await fetchSources(Storage.shared.getSources())
 	}

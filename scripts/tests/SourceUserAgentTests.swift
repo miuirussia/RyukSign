@@ -3,6 +3,10 @@ import Foundation
 @main
 struct SourceUserAgentTests {
 	static func main() {
+		assert(UserAgentSettings.Preset.allCases.contains(.feather))
+		let feather = UserAgentSettings.Preset.feather.value
+		assert(feather.hasPrefix("Feather/") && UserAgentSettings.validated(feather) == feather)
+
 		let suite = "SourceUserAgentTests.\(UUID().uuidString)"
 		let defaults = UserDefaults(suiteName: suite)!
 		defer { defaults.removePersistentDomain(forName: suite) }
@@ -29,6 +33,16 @@ struct SourceUserAgentTests {
 		SourceUserAgent.set(nil, for: first, defaults: defaults)
 		assert(SourceUserAgent.value(for: first, defaults: defaults) == nil)
 		assert(SourceUserAgent.value(for: second, defaults: defaults) == "AltStore/2.0")
+
+		defaults.set("  Feather/2.9 FixtureNetwork  ", forKey: SourceUserAgent.customKey)
+		assert(SourceUserAgent.defaultValue(defaults: defaults) == "Feather/2.9 FixtureNetwork")
+		assert(SourceUserAgent.value(for: first, defaults: defaults) == "Feather/2.9 FixtureNetwork")
+		assert(SourceUserAgent.storedValue(for: first, defaults: defaults) == nil)
+		assert(SourceUserAgent.value(for: second, defaults: defaults) == "AltStore/2.0")
+		assert(SourceUserAgent.value(for: second, selection: .init(), defaults: defaults) == "Feather/2.9 FixtureNetwork")
+		defaults.set("Injected\r\nX-Test: value", forKey: SourceUserAgent.customKey)
+		assert(SourceUserAgent.defaultValue(defaults: defaults) == nil)
+		defaults.removeObject(forKey: SourceUserAgent.customKey)
 
 		var selection = SourceUserAgent.Selection(value: "MyClient/2.1")
 		assert(selection.preset == .custom && selection.isValid)

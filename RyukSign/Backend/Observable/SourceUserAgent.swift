@@ -3,6 +3,7 @@ import CryptoKit
 
 enum SourceUserAgent {
 	static let settingsKey = "RyukSign.sourceUserAgents"
+	static let customKey = "RyukSign.userAgent"
 
 	enum Preset: String, CaseIterable, Sendable {
 		case automatic, feather, altStore, custom
@@ -41,11 +42,24 @@ enum SourceUserAgent {
 		!value.isEmpty && value.utf8.allSatisfy { (32...126).contains($0) }
 	}
 
-	static func value(for url: URL, selection: Selection? = nil, defaults: UserDefaults = .standard) -> String? {
-		if let selection { return selection.isValid ? selection.value : nil }
+	static func defaultValue(defaults: UserDefaults = .standard) -> String? {
+		guard let value = defaults.string(forKey: customKey)?.trimmingCharacters(in: .whitespaces),
+			isValid(value) else { return nil }
+		return value
+	}
+
+	static func storedValue(for url: URL, defaults: UserDefaults = .standard) -> String? {
 		guard let value = defaults.dictionary(forKey: settingsKey)?[url.absoluteString] as? String,
 			isValid(value) else { return nil }
 		return value
+	}
+
+	static func value(for url: URL, selection: Selection? = nil, defaults: UserDefaults = .standard) -> String? {
+		if let selection {
+			guard selection.isValid else { return nil }
+			return selection.value ?? defaultValue(defaults: defaults)
+		}
+		return storedValue(for: url, defaults: defaults) ?? defaultValue(defaults: defaults)
 	}
 
 	static func set(_ value: String?, for url: URL, defaults: UserDefaults = .standard) {
