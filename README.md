@@ -63,7 +63,7 @@ the standard `GITHUB_TOKEN` with `contents: write`; a separate personal token is
 required. Branch rules must allow the catalog commit.
 
 RyukSign revisions are stable releases: `4.4.0 < 4.4.0-r1 < 4.4.0-r2 < 4.4.0-r10`.
-The current project defaults are `MARKETING_VERSION=4.4.0` and `RYUKSIGN_REVISION=1`.
+The current project defaults are `MARKETING_VERSION=4.5.0` and `RYUKSIGN_REVISION=1`.
 Apple's `CFBundleShortVersionString` stays numeric (`4.4.0`); the app and its extensions
 store the revision separately in `RyukSignRevision`. The app displays and sends the
 full version (`4.4.0-r1`) to the signing API. Legacy base releases remain supported:
