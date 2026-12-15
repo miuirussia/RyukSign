@@ -20,13 +20,13 @@ def verify(ipa_path, version, build):
                 actual = info.get(key)
                 if actual != expected:
                     raise SystemExit(f"{name}: {key} is {actual!r}; expected {expected!r}")
-            raw_revision = info.get("RyukSignRevision", 0 if revision == 0 else None)
+            raw_revision = info.get("IPESelfUpdateRevision", 0 if revision == 0 else None)
             try:
                 actual_revision = parse_revision(raw_revision)
             except ValueError:
                 actual_revision = None
             if actual_revision != revision:
-                raise SystemExit(f"{name}: RyukSignRevision is {raw_revision!r}; expected {revision}")
+                raise SystemExit(f"{name}: IPESelfUpdateRevision is {raw_revision!r}; expected {revision}")
             print(f"Verified {name}: version {version}, build {build}")
 
 

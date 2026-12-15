@@ -426,13 +426,14 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 		// Self-update metadata must survive user signing presets, including plist overrides/removals.
 		var overrides = options.infoPlistOverrideDict
 		overrides["CFBundleShortVersionString"] = version.base
-		overrides["RyukSignRevision"] = version.revision
+		overrides["IPESelfUpdateRevision"] = version.revision
+		overrides["IPESelfUpdate"] = true
 		if let build = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
 			overrides["CFBundleVersion"] = build
 		}
 		options.infoPlistOverrideDict = overrides
 		options.infoPlistRemovals = options.infoPlistRemovals?.filter {
-			!["CFBundleShortVersionString", "CFBundleVersion", "RyukSignRevision"].contains($0)
+			!["CFBundleShortVersionString", "CFBundleVersion", "IPESelfUpdateRevision", "IPESelfUpdate"].contains($0)
 		}
 		let signed = try await withCheckedThrowingContinuation { (c: CheckedContinuation<Signed, Error>) in
 			FR.signPackageFile(imported, using: options, icon: nil, certificate: certificate) { result in

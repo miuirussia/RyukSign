@@ -13,11 +13,11 @@ def parse_version(value):
 
 
 def parse_revision(value):
-    if type(value) is int and value >= 0:
+    if type(value) is int and 0 <= value <= 2**63 - 1:
         return value
-    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]*", value) and int(value) <= 2**63 - 1:
         return int(value)
-    raise ValueError("RyukSignRevision must be a nonnegative integer or decimal string")
+    raise ValueError("Self-update revision must be a nonnegative integer or canonical decimal string")
 
 
 def project_version(settings):

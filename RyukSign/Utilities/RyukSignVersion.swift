@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-/// A stable release is a numeric Apple version with an optional RyukSign revision.
+/// A stable release is a numeric Apple version with an optional self-update revision.
 struct RyukSignVersion: Comparable, CustomStringConvertible {
 	private let numbers: [Int]
 	let revision: Int
@@ -30,13 +30,13 @@ struct RyukSignVersion: Comparable, CustomStringConvertible {
 		guard let raw = info["CFBundleShortVersionString"] as? String,
 			let version = Self(raw), version.revision == 0 else { return nil }
 		let revision: Int
-		if let value = info["RyukSignRevision"] {
+		if let value = info["IPESelfUpdateRevision"] {
 			let raw: String
 			if let string = value as? String { raw = string }
 			else if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
 				raw = number.stringValue
 			} else { return nil }
-			guard let parsed = Self.decimal(raw) else { return nil }
+			guard let parsed = Self.decimal(raw), String(parsed) == raw else { return nil }
 			revision = parsed
 		} else {
 			revision = 0
@@ -69,7 +69,12 @@ struct RyukSignVersion: Comparable, CustomStringConvertible {
 			guard var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: url),
 				options: [], format: nil) as? [String: Any] else { throw CocoaError(.propertyListReadCorrupt) }
 			info["CFBundleShortVersionString"] = base
-			info["RyukSignRevision"] = revision
+			info["IPESelfUpdateRevision"] = revision
+			info.removeValue(forKey: "RyukSignRevision")
+			info.removeValue(forKey: "RyukSignSelfUpdate")
+			if url == app.appendingPathComponent("Info.plist") {
+				info["IPESelfUpdate"] = true
+			}
 			try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
 				.write(to: url, options: .atomic)
 		}

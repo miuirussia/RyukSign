@@ -31,7 +31,7 @@ class ReleaseVersionTests(unittest.TestCase):
                 ):
                     info = {"CFBundleShortVersionString": version, "CFBundleVersion": build}
                     if revision is not None:
-                        info["RyukSignRevision"] = revision
+                        info["IPESelfUpdateRevision"] = revision
                     ipa.writestr(name, plistlib.dumps(info))
             return subprocess.run(
                 [sys.executable, str(ROOT / "scripts/verify-ipa-version.py"),
@@ -41,6 +41,24 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_matching_ipa_passes(self):
         result = self.verify_ipa()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_new_base_resets_revision(self):
+        result = self.verify_ipa(app_version="4.3.3", extension_version="4.3.3",
+                                 app_revision=0, extension_revision=0,
+                                 expected_version="4.3.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.metadata("4.3.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("revision=0\n", result.stdout)
+
+    def test_bundles_advertise_shared_contract(self):
+        for path in ("RyukSign/Resources/Info.plist", "RyukSignWidgetExtension/Info.plist"):
+            info = plistlib.loads((ROOT / path).read_bytes())
+            self.assertEqual(info["IPESelfUpdateRevision"], "$(RYUKSIGN_REVISION)")
+            self.assertNotIn("RyukSignRevision", info)
+            self.assertNotIn("RyukSignSelfUpdate", info)
+        info = plistlib.loads((ROOT / "RyukSign/Resources/Info.plist").read_bytes())
+        self.assertIs(info["IPESelfUpdate"], True)
 
     def test_wrong_app_version_blocks_release(self):
         result = self.verify_ipa(app_version="4.3.1")
@@ -63,11 +81,11 @@ class ReleaseVersionTests(unittest.TestCase):
 
     def test_missing_or_wrong_revision_blocks_release_on_app_and_extension(self):
         for field in ("app_revision", "extension_revision"):
-            for value in (None, 0, 2, "r1", "-1", True, 1.5):
+            for value in (None, 0, 2, "r1", "-1", True, 1.5, "01", 2**63):
                 with self.subTest(field=field, value=value):
                     result = self.verify_ipa(**{field: value})
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("RyukSignRevision", result.stderr)
+                    self.assertIn("IPESelfUpdateRevision", result.stderr)
 
     def test_wrong_extension_build_blocks_release(self):
         result = self.verify_ipa(extension_build="122")
@@ -89,7 +107,7 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_legacy_base_release_rejects_nonzero_revision(self):
         result = self.verify_ipa(expected_version="4.3.2")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("RyukSignRevision", result.stderr)
+        self.assertIn("IPESelfUpdateRevision", result.stderr)
 
     def metadata(self, version=None, revision="1"):
         import json
