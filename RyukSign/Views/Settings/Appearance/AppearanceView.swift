@@ -68,6 +68,13 @@ struct AppearanceView: View {
 				}
 			}
 
+			Section {
+				NavigationLink(.localized("Menu Items"), destination: MenuActionsView())
+				.settingsAnchor(.localized("Menu Items"))
+			} footer: {
+				Text(.localized("Choose which extra items show when you hold an app or tweak."))
+			}
+
 			if #available(iOS 19.0, *) {
 				NBSection(.localized("Experiments")) {
 					Toggle(.localized("Enable Liquid Glass"), isOn: $_ignoreSolariumLinkedOnCheck)
@@ -78,9 +85,7 @@ struct AppearanceView: View {
 			}
 		}
 		.onChange(of: _userIntefacerStyle) { value in
-			if let style = UIUserInterfaceStyle(rawValue: value) {
-				UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
-			}
+			UIUserInterfaceStyle(rawValue: value)?.apply()
 		}
 		.onChange(of: _ignoreSolariumLinkedOnCheck) { _ in
 			UIApplication.shared.suspendAndReopen()

@@ -2,14 +2,29 @@
 //  AppArchiver.swift
 //  RyukSign
 //
-//  Shared "app bundle -> IPA" zipping, used by the installer and the Web Manager server.
-//
 
 import Foundation
 import Zip
 
 enum AppArchiver {
-	/// Zips a prepared `Payload/` directory into an IPA at `ipaURL`.
+	// Zip's extension set isn't thread safe; register once.
+	static let registerZipExtensions: Void = {
+		Zip.addCustomFileExtension("ipa")
+		Zip.addCustomFileExtension("tipa")
+	}()
+
+	static func unzip(_ archive: URL, to destination: URL, progress: ((Double) -> Void)? = nil) async throws {
+		_ = registerZipExtensions
+		try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+			DispatchQueue.global(qos: .utility).async {
+				continuation.resume(with: Result {
+					try ZipListing.requireSafe(archive)
+					try Zip.unzipFile(archive, destination: destination, overwrite: true, password: nil, progress: progress)
+				})
+			}
+		}
+	}
+
 	static func zip(
 		payload: URL,
 		to ipaURL: URL,
@@ -24,7 +39,6 @@ enum AppArchiver {
 		try fm.moveItem(at: zipURL, to: ipaURL)
 	}
 
-	/// Wraps an `.app` bundle in `Payload/` and zips it into an IPA at `ipaURL`.
 	static func archive(
 		appDir: URL,
 		to ipaURL: URL,

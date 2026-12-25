@@ -4,9 +4,8 @@ SCHEMES := RyukSign
 TMP := $(TMPDIR)/$(NAME)
 STAGE := $(TMP)/stage
 APP := $(TMP)/Build/Products/Release-$(PLATFORM)
-CERT_JSON_URL := https://ryuksign-install.ryuksign.workers.dev/pack.json
 
-.PHONY: all deps clean maccatalyst $(SCHEMES)
+.PHONY: all clean maccatalyst $(SCHEMES)
 
 all: $(SCHEMES)
 
@@ -15,19 +14,7 @@ clean:
 	rm -rf packages
 	rm -rf Payload
 
-deps:
-	rm -rf deps || true
-	mkdir -p deps
-
-	@if curl -fsSL "$(CERT_JSON_URL)" -o cert.json; then \
-	    jq -r '.cert, .ca' cert.json > deps/server.crt; \
-	    jq -rj '.key1, .key2' cert.json > deps/server.pem; \
-	    jq -r '.info.domains.commonName' cert.json > deps/commonName.txt; \
-	else \
-	    echo "warning: $(CERT_JSON_URL) unavailable, building without a bundled certificate"; \
-	fi
-
-$(SCHEMES): deps
+$(SCHEMES):
 	xcodebuild \
 	    -project RyukSign.xcodeproj \
 	    -scheme "$@" \
@@ -40,7 +27,10 @@ $(SCHEMES): deps
 	    $(if $(RYUKSIGN_REVISION),RYUKSIGN_REVISION="$(RYUKSIGN_REVISION)") \
 	    $(if $(CURRENT_PROJECT_VERSION),CURRENT_PROJECT_VERSION="$(CURRENT_PROJECT_VERSION)") \
 	    CODE_SIGNING_ALLOWED=NO \
-	    ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO
+	    ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
+	    SUPPORTS_MACCATALYST=NO \
+	    COMPILER_INDEX_STORE_ENABLE=NO \
+	    DEBUG_INFORMATION_FORMAT=dwarf
 
 	rm -rf Payload
 	rm -rf $(STAGE)/
@@ -51,15 +41,13 @@ $(SCHEMES): deps
 	chmod -R 0755 "$(STAGE)/Payload/$@.app"
 	codesign --force --sign - --timestamp=none "$(STAGE)/Payload/$@.app"
 
-	cp deps/* "$(STAGE)/Payload/$@.app/" || true
-
 	rm -rf "$(STAGE)/Payload/$@.app/_CodeSignature"
 	ln -sf "$(STAGE)/Payload" Payload
 	
 	mkdir -p packages
 	zip -r9 "packages/$@.ipa" Payload
 
-maccatalyst: deps
+maccatalyst:
 	xcodebuild \
 	    -project RyukSign.xcodeproj \
 	    -scheme $(NAME) \
@@ -72,7 +60,6 @@ maccatalyst: deps
 	rm -rf $(STAGE)/Catalyst
 	mkdir -p $(STAGE)/Catalyst
 	cp -R "$(TMP)/maccatalyst/Build/Products/Release-maccatalyst/$(NAME).app" "$(STAGE)/Catalyst/"
-	cp deps/* "$(STAGE)/Catalyst/$(NAME).app/Contents/Resources/" || true
 	codesign --force --deep --sign - --timestamp=none \
 	    --entitlements "RyukSign/Supporting Files/RyukSign-Catalyst.entitlements" \
 	    "$(STAGE)/Catalyst/$(NAME).app"

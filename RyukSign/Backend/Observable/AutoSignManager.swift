@@ -15,6 +15,7 @@ final class AutoSignManager {
 	static let enabledKey = "Feather.autoSignAfterImport"
 
 	private var _tail: Task<Void, Never> = Task {}
+	private var _queued = 0
 
 	private init() {}
 
@@ -27,20 +28,29 @@ final class AutoSignManager {
 		OptionsManager.shared.options.signingOption != .default || _certificate() != nil
 	}
 
-	/// One app at a time. Signing is memory heavy and `SigningLog` is a single shared console.
-	func sign(_ app: AppInfoPresentable, installs: Bool) async -> Result<Signed, Error> {
+	/// One app at a time, signing is memory heavy and `SigningLog` is shared
+	func sign(_ app: AppInfoPresentable, installs: Bool, deletesOriginal: Bool = true, skipsEscapeScan: Bool = false) async -> Result<Signed, Error> {
 		let previous = _tail
+		_queued += 1
 		let job = Task { () -> Result<Signed, Error> in
 			await previous.value
-			return await Self._perform(app, installs: installs)
+			JobActivity.shared.begin(.signing, app.name ?? .localized("Unknown"), remaining: max(_queued, DownloadManager.shared.processingDownloads.count))
+			let result = await Self._perform(app, installs: installs, deletesOriginal: deletesOriginal, skipsEscapeScan: skipsEscapeScan)
+			_queued -= 1
+			// Downloads and imports end it themselves, the next one may still be unpacking
+			if _queued == 0, DownloadManager.shared.processingDownloads.isEmpty {
+				if case .success = result { JobActivity.shared.finish(.signing, .done) } else { JobActivity.shared.finish(.signing, .failed) }
+			}
+			return result
 		}
 
 		_tail = Task { _ = await job.value }
 		return await job.value
 	}
 
-	private static func _perform(_ app: AppInfoPresentable, installs: Bool) async -> Result<Signed, Error> {
-		let options = Options.batchBase.resolved(for: app)
+	private static func _perform(_ app: AppInfoPresentable, installs: Bool, deletesOriginal: Bool, skipsEscapeScan: Bool) async -> Result<Signed, Error> {
+		var options = Options.batchBase.resolved(for: app)
+		if skipsEscapeScan { options.escapeScan = false }
 		let certificate = _certificate()
 
 		guard options.signingOption != .default || certificate != nil else {
@@ -48,7 +58,7 @@ final class AutoSignManager {
 		}
 
 		let result = await withCheckedContinuation { continuation in
-			FR.signPackageFile(app, using: options, icon: nil, certificate: certificate) {
+			FR.signPackageFile(app, using: options, icon: nil, certificate: certificate, escapeReview: .hold) {
 				continuation.resume(returning: $0)
 			}
 		}
@@ -56,7 +66,7 @@ final class AutoSignManager {
 		guard case .success(let signed) = result else { return result }
 
 		// The unsigned copy only existed to feed the signer.
-		Storage.shared.deleteApp(for: app)
+		if deletesOriginal { Storage.shared.deleteApp(for: app) }
 
 		if installs {
 			InstallQueue.shared.enqueue(signed)
@@ -71,7 +81,7 @@ final class AutoSignManager {
 }
 
 extension AutoSignManager {
-	enum Action: String, CaseIterable {
+	enum Action: String, CaseIterable, Codable {
 		case keep, sign, install
 
 		static var current: Self {

@@ -15,9 +15,19 @@ set -- --fail-with-body --silent --show-error --location --retry 3 \
 if [ -n "${GH_TOKEN:-}" ]; then
     set -- "$@" --header "Authorization: Bearer $GH_TOKEN"
 fi
-release_info=$(curl "$@" "$release_endpoint")
-printf '%s' "$release_info" | jq -e '.draft == false and .prerelease == false' >/dev/null
-asset=$(printf '%s' "$release_info" | jq -ce '[.assets[] | select(.name == "RyukSign.ipa")] | first // error("Release has no RyukSign.ipa asset")')
+# A published release can arrive before its IPA has finished uploading.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    release_info=$(curl "$@" "$release_endpoint")
+    printf '%s' "$release_info" | jq -e '.draft == false and .prerelease == false' >/dev/null
+    asset=$(printf '%s' "$release_info" | jq -c '[.assets[] | select(.name == "RyukSign.ipa" and .state == "uploaded")] | first // empty')
+    [ -n "$asset" ] && break
+    if [ "$attempt" = 10 ]; then
+        echo 'Release has no uploaded RyukSign.ipa asset' >&2
+        exit 1
+    fi
+    echo 'Waiting for the release IPA to finish uploading...'
+    sleep "${RETRY_DELAY:-15}"
+done
 version=$(printf '%s' "$release_info" | jq -er '.tag_name | ltrimstr("v") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-r[1-9][0-9]*)?$"))')
 
 json_file=app-repo.json

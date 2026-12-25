@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Combine
 import CoreData
 import UIKit
 import IDeviceSwift
@@ -28,6 +29,17 @@ struct SelfUpdateRelease: Identifiable, Equatable {
 	let isSemver: Bool
 
 	var isInstalled: Bool { SelfUpdateManager.compare(version, Bundle.main.ryukSignVersion) == .orderedSame }
+	enum Change {
+		case update, reinstall, downgrade
+	}
+
+	var change: Change {
+		switch SelfUpdateManager.compare(version, Bundle.main.ryukSignVersion) {
+		case .orderedDescending: .update
+		case .orderedSame: .reinstall
+		case .orderedAscending: .downgrade
+		}
+	}
 }
 
 enum SelfUpdatePhase: Equatable {
@@ -52,7 +64,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	@Published private(set) var isChecking = false
 	@Published var phase: SelfUpdatePhase = .idle
 	@Published var installProgress: Double = 0
-	@Published var presentUpdatePrompt = false
+	@Published var prompted: SelfUpdateRelease?
 	@Published private(set) var isCancellingServerUpdate = false
 	@Published private(set) var didFailServerCancellation = false
 
@@ -70,6 +82,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	private var _progressHandler: ((Double) -> Void)?
 	private var _flow: Task<Void, Never>?
 	@MainActor private lazy var _serverClient = SelfUpdateServerClient()
+	private var _isShown = false
 
 	private override init() {
 		super.init()
@@ -122,7 +135,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	}
 
 	var hasPairing: Bool {
-		FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile())
+		InstallConnection.current.isPaired
 	}
 
 	var canSelfInstall: Bool {
@@ -152,7 +165,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	func checkOnLaunch() async {
 		guard isAutoCheckEnabled else { return }
 		await check()
-		if available != nil { presentUpdatePrompt = true }
+		prompted = available
 	}
 
 	@MainActor
@@ -247,7 +260,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 
 	// MARK: - Install
 
-	/// One cancellable task per run, cancelling on sheet dismiss stops the poll republishing
+	/// One cancellable task per run; a new run waits for the previous one to stop.
 	@MainActor
 	func beginUpdate(to release: SelfUpdateRelease) {
 		guard !isCancellingServerUpdate else { return }
@@ -259,6 +272,19 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			guard !Task.isCancelled else { return }
 			await performUpdate(to: release)
 		}
+	}
+
+	/// Whether the sheet is up. Hiding it lets a running install finish
+	@MainActor
+	func setShown(_ isShown: Bool) {
+		_isShown = isShown
+		if !isShown, phase != .installing { endFlow() }
+	}
+
+	@MainActor
+	private func _finish(_ result: SelfUpdatePhase) {
+		if case .failed(let message) = result, !_isShown { Toast.error(message) }
+		phase = _isShown ? result : .idle
 	}
 
 	@MainActor
@@ -298,7 +324,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 					? .localized("Add your iOS Patch Engine token in Update settings.")
 					: .localized("The updater server isn't available in this build."))
 				: .localized("IDevice updates need a pairing file. Set it up in Installation settings, or switch to Server.")
-			phase = .failed(message)
+			_finish(.failed(message))
 			return
 		}
 		guard let certificate = resolvedCertificate() else {
@@ -321,10 +347,12 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			switch method {
 			case .server:
 				let installed = try await installViaServer(release: release, certificate: certificate)
-				phase = installed ? .done : .idle
+				guard !Task.isCancelled else { return }
+				_finish(installed ? .done : .idle)
 			case .idevice:
 				try await installViaIDevice(release: release, certificate: certificate)
-				phase = .done
+				guard !Task.isCancelled else { return }
+				_finish(.done)
 			}
 		} catch is CancellationError {
 			phase = .idle
@@ -339,10 +367,13 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			}
 			phase = .failed(message)
 		} catch {
-			let reason = Self.describe(error)
+			// Whoever cancelled already reset the phase, maybe for the next run
+			guard !Task.isCancelled else { return }
+			let isBlocked = method == .idevice ? await LoopbackVPN.isBlockedOnMobileData() : false
+			let reason = isBlocked ? LoopbackVPN.mobileDataMessage : Self.describe(error)
 			Logger.misc.error("Self-update failed: \(reason)")
 			FileLogger.error("Failed: version=\(release.version) — \(reason)", category: "update")
-			phase = .failed(reason)
+			_finish(.failed(reason))
 		}
 	}
 
@@ -418,6 +449,7 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 			], format: .xml, options: 0)
 			try config.write(to: app.appendingPathComponent("SelfUpdateConfig.plist"), options: .atomic)
 		}
+		try Task.checkCancellation()
 
 		phase = .signing
 		var options = OptionsManager.shared.options
@@ -435,15 +467,22 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 		options.infoPlistRemovals = options.infoPlistRemovals?.filter {
 			!["CFBundleShortVersionString", "CFBundleVersion", "IPESelfUpdateRevision", "IPESelfUpdate"].contains($0)
 		}
+		options.escapeScan = false
+		options.removeExtensions = false
 		let signed = try await withCheckedThrowingContinuation { (c: CheckedContinuation<Signed, Error>) in
 			FR.signPackageFile(imported, using: options, icon: nil, certificate: certificate) { result in
 				c.resume(with: result)
 			}
 		}
 		scratch.append(signed)
+		try Task.checkCancellation()
 
 		phase = .installing
 		let viewModel = InstallerStatusViewModel(isIdevice: true)
+		let progress = viewModel.objectWillChange
+			.receive(on: DispatchQueue.main)
+			.sink { [weak self] _ in self?._setInstallProgress(viewModel.overallProgress) }
+		defer { progress.cancel() }
 		let handler = ArchiveHandler(app: signed, viewModel: viewModel)
 		try await handler.move()
 		let package = try await handler.archive()
@@ -451,12 +490,15 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 		scratch.forEach { Storage.shared.deleteApp(for: $0) }
 		scratch.removeAll()
 
-		if LoopbackVPN.shouldAutoConnect, !(await LoopbackVPN.ensureConnected()) {
+		if InstallConnection.current == .direct {
+			try await InstallConnection.connectDirectly()
+		} else if LoopbackVPN.shouldAutoConnect, !(await LoopbackVPN.ensureConnected()) {
 			throw NSError(domain: "SelfUpdate", code: -7, userInfo: [NSLocalizedDescriptionKey: LoopbackVPN.notConnectedMessage])
 		}
 
-		let proxy = InstallationProxy(viewModel: viewModel)
-		try await proxy.install(at: package, suspend: true)
+		try await BuiltInTunnel.shared.keepingAwake {
+			try await InstallationProxy(viewModel: viewModel).install(at: package, suspend: true)
+		}
 	}
 
 	// MARK: - Server signing
@@ -516,11 +558,19 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 	private func download(from url: URL) async throws -> URL {
 		let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
 		_progressHandler = { [weak self] progress in
-			Task { @MainActor in self?.phase = .downloading(progress) }
+			Task { @MainActor in
+				if case .downloading = self?.phase { self?.phase = .downloading(progress) }
+			}
 		}
-		return try await withCheckedThrowingContinuation { continuation in
-			_downloadContinuation = continuation
-			session.downloadTask(with: url).resume()
+		// Created first, a session that was already cancelled can't make tasks
+		let task = session.downloadTask(with: url)
+		return try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { continuation in
+				_downloadContinuation = continuation
+				task.resume()
+			}
+		} onCancel: {
+			task.cancel()
 		}
 	}
 }

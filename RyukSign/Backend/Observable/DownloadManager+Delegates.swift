@@ -16,7 +16,17 @@ extension DownloadManager: URLSessionDownloadDelegate {
 	
 	func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
 		guard let download = getDownloadTask(by: downloadTask) else { return }
-		
+
+		if let status = (downloadTask.response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+			let reason = HTTPURLResponse.localizedString(forStatusCode: status)
+			let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse, userInfo: [
+				NSLocalizedDescriptionKey: String.localized("The server answered %lld, %@", arguments: status, reason)
+			])
+			removeResumeData(for: download)
+			fail(download, error: error, status: .localized("Download failed"))
+			return
+		}
+
 		if isAppInBackground {
 			let activeDownloads = downloads.filter { $0.progress > 0 && $0.progress < 1.0 && $0.id != download.id }
 			if activeDownloads.isEmpty {
@@ -57,7 +67,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			download.totalBytes = totalBytesExpectedToWrite
 			download.progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
 		} else if download.totalBytes > 0 {
-			// Server returned 0; fall back to the last known total.
+			// Server returned 0, use the last known total
 			download.progress = Double(totalBytesWritten) / Double(download.totalBytes)
 		}
 
@@ -102,7 +112,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
 		let nsError = error as NSError
 
-		// Cancelled — stash resume data and bail.
+		// Cancelled, keep the resume data
 		if nsError.code == NSURLErrorCancelled {
 			if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
 				download.resumeData = resumeData
@@ -111,7 +121,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			return
 		}
 
-		// Recoverable network errors — pause for retry instead of failing.
+		// Recoverable network errors pause instead of failing
 		if nsError.code == NSURLErrorNetworkConnectionLost ||
 		   nsError.code == NSURLErrorNotConnectedToInternet ||
 		   nsError.code == NSURLErrorTimedOut ||
@@ -124,11 +134,13 @@ extension DownloadManager: URLSessionDownloadDelegate {
 				saveResumeData(for: download)
 			}
 
-			sendSystemNotification(
-				title: .localized("Download paused"),
-				body: .localized("%@ will resume when you reopen the app", arguments: download.fileName),
-				identifier: "pause_\(download.id)"
-			)
+			if DownloadAlert.problem.isOn {
+				sendSystemNotification(
+					title: .localized("Download paused"),
+					body: .localized("%@ will resume when you reopen the app", arguments: download.fileName),
+					identifier: "pause_\(download.id)"
+				)
+			}
 
 			DispatchQueue.main.async {
 				let activeDownloads = self.downloads.filter {
@@ -160,7 +172,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
 	private func fail(_ download: Download, error: Error, status: String) {
 		if isAppInBackground {
-			sendCompletionNotification(for: download, status: "❌ \(status)")
+			send(.problem, for: download, status: status)
 		} else {
 			Toast.error(status)
 		}
@@ -174,7 +186,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			if let index = self.getDownloadIndex(by: download.id) {
 				self.downloads.remove(at: index)
 			}
-			self.record(download, error: error)
+			self.record(download, outcome: .failed, error: error)
 
 			let remainingActiveDownloads = self.downloads.filter {
 				($0.progress > 0 && $0.progress < 1.0 && !$0.isPaused) ||
@@ -206,6 +218,9 @@ extension DownloadManager: UNUserNotificationCenterDelegate {
 	}
 	
 	func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+		// Certificate reminders and pairing codes come through here too
+		let isDownload = ["completion_", "pause_", "merged_download_progress", "DownloadManager_"].contains(where: response.notification.request.identifier.hasPrefix)
+		if isDownload { DispatchQueue.main.async { AppRoute.downloads.open() } }
 		completionHandler()
 	}
 }

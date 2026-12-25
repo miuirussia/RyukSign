@@ -52,7 +52,7 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertIn("revision=0\n", result.stdout)
 
     def test_bundles_advertise_shared_contract(self):
-        for path in ("RyukSign/Resources/Info.plist", "RyukSignWidgetExtension/Info.plist"):
+        for path in ("RyukSign/Resources/Info.plist", "RyukSignWidgetExtension/Info.plist", "RyukSignTunnel/Info.plist"):
             info = plistlib.loads((ROOT / path).read_bytes())
             self.assertEqual(info["IPESelfUpdateRevision"], "$(RYUKSIGN_REVISION)")
             self.assertNotIn("RyukSignRevision", info)

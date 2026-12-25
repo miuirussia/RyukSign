@@ -29,6 +29,8 @@ download = download[:download.index("\nstruct DownloadProgressSummary")]
 for module in ["UIKit", "UserNotifications", "BackgroundTasks", "ActivityKit"]:
     download = download.replace(f"import {module}\n", "")
 (out / "Download.swift").write_text(download)
+history = Path("RyukSign/Backend/Observable/DownloadHistory.swift").read_text()
+(out / "DownloadRecord.swift").write_text(history[:history.index("\nfinal class DownloadHistory")])
 formatting = Path("RyukSign/Views/Download/DownloadFormatting.swift").read_text()
 navigation_start = formatting.index("struct DownloadNavigationHelper {")
 navigation_end = formatting.index("\nextension Double {", navigation_start)
@@ -40,7 +42,7 @@ swiftc -module-cache-path "$test_dir/module-cache" "$test_dir/Storage+Sources.sw
     scripts/tests/SourcePersistenceTests.swift -o "$test_dir/source-persistence-tests"
 "$test_dir/source-persistence-tests"
 swiftc -module-cache-path "$test_dir/module-cache" "$test_dir/DownloadStart.swift" \
-    "$test_dir/Download.swift" RyukSign/Backend/Observable/DownloadManager+History.swift \
+    "$test_dir/Download.swift" "$test_dir/DownloadRecord.swift" RyukSign/Backend/Observable/DownloadManager+History.swift \
     RyukSign/Backend/Storage/AppOrigins.swift "$test_dir/DownloadNavigation.swift" \
     scripts/tests/SourceDownloadTests.swift -o "$test_dir/source-download-tests"
 "$test_dir/source-download-tests" "$test_dir/staging"

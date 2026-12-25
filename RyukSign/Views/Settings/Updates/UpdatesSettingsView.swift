@@ -67,7 +67,7 @@ struct UpdatesSettingsView: View {
 						Text(latest.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
 					}
 					Spacer()
-					Button(latest.isInstalled ? .localized("Reinstall") : .localized("Install")) { _selected = latest }
+					Button(_actionTitle(latest)) { _selected = latest }
 						.font(.subheadline.bold())
 				}
 			}
@@ -81,6 +81,14 @@ struct UpdatesSettingsView: View {
 				}
 			}
 			.disabled(_manager.isChecking)
+		}
+	}
+
+	private func _actionTitle(_ release: SelfUpdateRelease) -> String {
+		switch release.change {
+		case .update: .localized("Update")
+		case .reinstall: .localized("Reinstall")
+		case .downgrade: .localized("Downgrade")
 		}
 	}
 
@@ -112,17 +120,10 @@ struct UpdatesSettingsView: View {
 				}
 			}
 
-			if _method == 1 {
+			if _method == 1, InstallConnection.current == .localDevVPN || !_manager.hasPairing {
 				Section {
-					Button {
-						LoopbackVPN.connect()
-					} label: {
-						Label(.localized("Connect to LocalDevVPN"), systemImage: "link")
-					}
-					Button {
-						UIApplication.open(LoopbackVPN.appStoreURL)
-					} label: {
-						Label(.localized("Download LocalDevVPN"), systemImage: "arrow.down.app")
+					if InstallConnection.current == .localDevVPN {
+						LocalDevVPNRows()
 					}
 					if !_manager.hasPairing {
 						Label(.localized("IDevice updates need a pairing file. Set it up in Installation settings, or switch to Server."), systemImage: "exclamationmark.triangle.fill")
@@ -130,9 +131,11 @@ struct UpdatesSettingsView: View {
 							.foregroundStyle(.secondary)
 					}
 				} footer: {
-					Text(.localized("IDevice updates need the loopback VPN connected. Enable LocalDevVPN, then update."))
+					if InstallConnection.current == .localDevVPN {
+						Text(.localized("IDevice updates need the loopback VPN connected. Enable LocalDevVPN, then update."))
+					}
 				}
-			} else if let server = _manager.serverBaseURL {
+			} else if _method == 0, let server = _manager.serverBaseURL {
 				Section {
 					LabeledContent(.localized("iOS Patch Engine")) {
 						Text(server.absoluteString)
@@ -165,7 +168,7 @@ struct UpdatesSettingsView: View {
 				} footer: {
 					Text(.localized("Generate a signing token in your iOS Patch Engine account. It is stored in this device's Keychain. Save an empty value to remove it."))
 				}
-			} else {
+			} else if _method == 0 {
 				Section {
 					Label(.localized("The updater server isn't available in this build."), systemImage: "exclamationmark.triangle.fill")
 						.font(.footnote)

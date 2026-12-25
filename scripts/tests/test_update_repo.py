@@ -9,18 +9,22 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class UpdateRepositoryTests(unittest.TestCase):
-    def run_update(self, release, tag="v4.3.2", catalog=None):
+    def run_update(self, release, tag="v4.3.2", catalog=None, pending_release=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
         (folder / "app-repo.json").write_text(
             json.dumps(catalog) if catalog is not None else (ROOT / "app-repo.json").read_text())
         (folder / "release.json").write_text(json.dumps(release))
+        if pending_release is not None:
+            (folder / "pending-release.json").write_text(json.dumps(pending_release))
         curl = folder / "curl"
-        curl.write_text('#!/bin/sh\nfor arg do last="$arg"; done\nprintf "%s" "$last" > request-url\ncat release.json\n')
+        curl.write_text('#!/bin/sh\nfor arg do last="$arg"; done\nprintf "%s" "$last" > request-url\n'
+                        'if [ -f pending-release.json ]; then\n'
+                        'cat pending-release.json\nrm pending-release.json\nelse\ncat release.json\nfi\n')
         curl.chmod(0o755)
         env = dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}",
-                   RELEASE_REPO="test-owner/fork", RELEASE_TAG=tag, REPO_BRANCH="main")
+                   RELEASE_REPO="test-owner/fork", RELEASE_TAG=tag, REPO_BRANCH="main", RETRY_DELAY="0")
         env.pop("GH_TOKEN", None)
         result = subprocess.run(["sh", str(ROOT / "scripts/update-repo.sh")],
                                 cwd=folder, env=env, capture_output=True, text=True)
@@ -31,7 +35,7 @@ class UpdateRepositoryTests(unittest.TestCase):
         return {"tag_name": f"v{version}", "draft": False, "prerelease": False,
                 "published_at": "2026-12-06T12:00:00Z", "assets": [
                     {"name": "notes.txt", "size": 1, "browser_download_url": "https://example.com/notes"},
-                    {"name": "RyukSign.ipa", "size": 123456,
+                    {"name": "RyukSign.ipa", "size": 123456, "state": "uploaded",
                      "browser_download_url": f"https://github.com/test-owner/fork/releases/download/v{version}/RyukSign.ipa"}]}
 
     @staticmethod
@@ -108,6 +112,28 @@ class UpdateRepositoryTests(unittest.TestCase):
     def test_missing_ipa_does_not_change_catalog(self):
         release = self.release()
         release["assets"] = []
+        result, folder = self.run_update(release)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((folder / "app-repo.json").read_text(), (ROOT / "app-repo.json").read_text())
+
+    def test_waits_until_ipa_finishes_uploading(self):
+        for state in ("missing", "new"):
+            with self.subTest(state=state):
+                pending = self.release()
+                if state == "missing":
+                    pending["assets"] = []
+                else:
+                    pending["assets"][1]["state"] = state
+                result, folder = self.run_update(self.release(), catalog=self.legacy_catalog(),
+                                                 pending_release=pending)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Waiting for the release IPA", result.stdout)
+                catalog = json.loads((folder / "app-repo.json").read_text())
+                self.assertEqual(catalog["apps"][0]["size"], 123456)
+
+    def test_unfinished_upload_does_not_change_catalog(self):
+        release = self.release()
+        release["assets"][1]["state"] = "new"
         result, folder = self.run_update(release)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((folder / "app-repo.json").read_text(), (ROOT / "app-repo.json").read_text())

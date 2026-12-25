@@ -14,12 +14,13 @@ final class TestSession {
 		requests.append(request)
 		return TestTask()
 	}
+	func downloadTask(withResumeData data: Data) -> TestTask { TestTask() }
 }
 extension FileManager {
 	var downloadStaging: URL { URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true) }
 }
-enum DownloadPhase { case queued, downloading, paused, importing, signing, completed }
-enum AutoSignManager { enum Action { case keep, install } }
+enum DownloadPhase { case queued, downloading, paused, importing, signing, installing, completed }
+enum AutoSignManager { enum Action: String, Codable { case keep, install } }
 enum ASRepository {
 	struct App {
 		struct Version { let version: String; let downloadURL: URL? }
@@ -29,6 +30,7 @@ enum ASRepository {
 		var currentVersion: String? = "2"
 		var currentName: String { "Test app" }
 		var localizedDescription: String? { "Description" }
+		var iconURL: URL? { URL(string: "https://example.com/icon.png") }
 	}
 }
 struct AppUpdate { struct Candidate { let app: ASRepository.App }; let candidates: [Candidate] }
@@ -90,6 +92,30 @@ final class DownloadManager {
 	func startProgressTimer() {}
 	func ensureKeepAlive() {}
 	func startLiveActivityIfNeeded() {}
+	func loadResumeData(for download: Download) -> Data? { nil }
+	func removeResumeData(for download: Download) {}
+	static func resumeDataURL(for id: String, userAgent: String? = nil, url: URL? = nil, sourceURL: URL? = nil) -> URL {
+		FileManager.default.downloadStaging.appendingPathComponent(id)
+	}
+}
+
+struct AppInfoPresentable { let uuid: String?; let name: String? }
+struct TestSource { let identifier: String?; let name: String? }
+struct Storage {
+	static let shared = Storage()
+	func getAppDirectory(for app: AppInfoPresentable) -> URL? { nil }
+	func getSources() -> [TestSource] { [] }
+}
+final class DownloadHistory {
+	static let shared = DownloadHistory()
+	var records: [DownloadRecord] = []
+	func settle(_ downloadID: String) { records.removeAll { $0.failed && $0.downloadID == downloadID } }
+	func add(_ record: DownloadRecord, icon: URL?) { records.insert(record, at: 0) }
+	func remove(_ removed: [DownloadRecord]) {
+		let ids = Set(removed.map(\.id))
+		records.removeAll { ids.contains($0.id) }
+	}
+	func saveUnfinished(_ unfinished: [DownloadRecord]) {}
 }
 
 @main
@@ -103,29 +129,29 @@ struct SourceDownloadTests {
 		defer { SourceUserAgent.values = [:] }
 		SourceUserAgent.values[source] = "Feather/1.0"
 		let first = manager.startDownload(for: app, then: .keep)!
-		manager.record(first, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.record(first, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		manager.downloads.removeAll()
 		let failed = manager.recent[0]
 
 		SourceUserAgent.values[source] = "AltStore/2.0"
 		let second = manager.startDownload(for: app)!
 		assert(second.id != first.id && manager.recent[0].canRetry)
-		manager.record(second, error: nil)
+		manager.record(second, outcome: .imported)
 		manager.downloads.removeAll()
-		assert(manager.recent.map(\.id) == [second.id, first.id])
+		assert(manager.recent.map(\.downloadID) == [second.id, first.id])
 
 		SourceUserAgent.values[source] = "FixtureClient/1.0"
 		let third = manager.startDownload(for: app)!
-		manager.record(third, error: NSError(domain: "SourceDownloadTests", code: 2))
+		manager.record(third, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 2))
 		manager.downloads.removeAll()
 		assert(manager.recent.count == 3 && Set(manager.recent.map(\.id)).count == 3)
-		assert(manager.failedDownloads.map(\.id) == [third.id, first.id])
-		manager.retry(failed)
+		assert(manager.failedDownloads.map(\.downloadID) == [third.id, first.id])
+		manager.restart(failed)
 		let retried = manager.downloads[0]
 		assert(retried.userAgent == first.userAgent && retried.origin == first.origin)
 		assert(retried.requestedVersion == first.requestedVersion && retried.action == .keep)
 		assert(retried.hasSourceAppOwner && retried.sourceAppID == app.currentUniqueId)
-		assert(manager.recent.map(\.id) == [third.id, second.id])
+		assert(manager.recent.map(\.downloadID) == [third.id, second.id])
 	}
 
 	@MainActor
@@ -150,9 +176,9 @@ struct SourceDownloadTests {
 		let latest = withoutOrigin.startDownload(for: app)!
 		let previous = withoutOrigin.startDownload(for: app, version: oldVersion)!
 		assert(latest.origin == nil && previous.origin == nil && latest !== previous)
-		withoutOrigin.record(previous, error: NSError(domain: "SourceDownloadTests", code: 1))
+		withoutOrigin.record(previous, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		withoutOrigin.downloads.removeAll { $0 === previous }
-		withoutOrigin.retry(withoutOrigin.recent[0])
+		withoutOrigin.restart(withoutOrigin.recent[0])
 		let retried = withoutOrigin.downloads.first { $0 !== latest }!
 		assert(retried.requestedVersion == "1" && retried.origin == nil)
 		assert(withoutOrigin.startDownload(for: app, version: oldVersion) === retried)
@@ -187,9 +213,9 @@ struct SourceDownloadTests {
 		let sourceDownload = sourceFirst.startDownload(from: url, sourceAppID: "owner-a")
 		assert(sourceFirst.startDownload(from: url) !== sourceDownload)
 
-		manager.record(first, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.record(first, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		manager.downloads.removeAll { $0 === first }
-		manager.retry(manager.recent[0])
+		manager.restart(manager.recent[0])
 		let retried = manager.downloads.last!
 		assert(!retried.hasSourceAppOwner && manager.startDownload(from: url) === retried)
 	}
@@ -217,9 +243,9 @@ struct SourceDownloadTests {
 		assert(AppNavigationManager.shared.target?.sourceIdentifier == otherOrigin.source)
 		assert(AppNavigationManager.shared.target?.appId == first.sourceAppID)
 
-		manager.record(changed, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.record(changed, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		manager.downloads.removeAll { $0 === changed }
-		manager.retry(manager.recent[0])
+		manager.restart(manager.recent[0])
 		let retried = manager.downloads.last!
 		assert(retried.id != first.sourceAppID && retried.origin == origin)
 		DownloadNavigationHelper.handleAppNameTap(for: retried)
@@ -248,16 +274,47 @@ struct SourceDownloadTests {
 		let overridden = manager.startDownload(for: app, from: "catalog-id")!
 		assert(overridden !== sourced && overridden.userAgent == "AltStore/2.0")
 
-		manager.record(original, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.record(original, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		manager.downloads.removeAll { $0 === original }
-		manager.retry(manager.recent[0])
+		manager.restart(manager.recent[0])
 		let retried = manager.downloads.last!
 		assert(retried.userAgent == nil && !retried.hasSourceAppOwner)
 		assert(manager._foregroundSession.requests.last?.value(forHTTPHeaderField: "User-Agent") == nil)
 	}
 
 	@MainActor
+	static func testPersistentRequestContext() throws {
+		let manager = DownloadManager()
+		let url = URL(string: "https://example.com/persisted.ipa")!
+		let source = URL(string: "https://example.com/persisted-source")!
+		let app = ASRepository.App(currentUniqueId: "persisted-app", sourceURL: source, currentDownloadUrl: url)
+		SourceUserAgent.values[source] = "Feather/1.0"
+		defer { SourceUserAgent.values = [:] }
+		let download = manager.startDownload(for: app, then: .install)!
+		manager.record(download, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
+		let data = try JSONEncoder().encode(manager.recent[0])
+		let record = try JSONDecoder().decode(DownloadRecord.self, from: data)
+		assert(record.sourceAppID == app.currentUniqueId && record.sourceURL == source)
+		assert(record.userAgent == "Feather/1.0" && record.requestedVersion == "2")
+		assert(record.iconURL == app.iconURL && record.action == .install)
+		let reopened = DownloadManager()
+		reopened.restart(record)
+		assert(reopened.downloads[0].sourceAppID == download.sourceAppID)
+		assert(reopened.downloads[0].userAgent == download.userAgent)
+		assert(reopened.downloads[0].requestedVersion == download.requestedVersion)
+		assert(reopened.downloads[0].iconURL == download.iconURL)
+
+		// Upstream histories have no fork request metadata.
+		var legacy = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+		for key in ["sourceAppID", "sourceURL", "userAgent", "requestedVersion"] { legacy.removeValue(forKey: key) }
+		let old = try JSONDecoder().decode(DownloadRecord.self, from: JSONSerialization.data(withJSONObject: legacy))
+		assert(old.sourceAppID == nil && old.sourceURL == nil && old.userAgent == nil && old.requestedVersion == nil)
+	}
+
+	@MainActor
 	static func main() async throws {
+		UserDefaults.standard.register(defaults: [DownloadManager.keepRecentKey: true])
+		try testPersistentRequestContext()
 		testGlobalUserAgentAndExplicitSource()
 		testHistoryIDCollisions()
 		testSharedURLVersions()
@@ -303,20 +360,20 @@ struct SourceDownloadTests {
 			["Feather/1.0", "Feather/1.0", "AltStore/2.0", "AltStore/2.0"])
 
 		// Retry retains owner, URL, UA and metadata, including when its old ID is occupied.
-		manager.record(old, error: NSError(domain: "SourceDownloadTests", code: 1))
+		manager.record(old, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 1))
 		let record = manager.recent[0]
 		manager.downloads.removeAll { $0 === old }
 		manager.removeRecord(record)
-		let occupied = manager.startDownload(from: url, id: record.id)
-		manager.retry(record)
+		let occupied = manager.startDownload(from: url, id: record.downloadID)
+		manager.restart(record)
 		let retried = manager.downloads.first { $0.url == oldURL }!
 		assert(retried.id != occupied.id && retried.sourceAppID == old.sourceAppID)
 		assert(retried.sourceURL == source && retried.userAgent == "Feather/1.0")
 		assert(retried.origin == old.origin && retried.action == old.action && manager.recent.isEmpty)
 		manager.downloads.removeAll { $0 === first || $0 === changed }
 		assert(manager.getDownload(for: app) === retried)
-		manager.record(retried, error: NSError(domain: "SourceDownloadTests", code: 2))
-		manager.retry(manager.recent[0])
+		manager.record(retried, outcome: .failed, error: NSError(domain: "SourceDownloadTests", code: 2))
+		manager.restart(manager.recent[0])
 		assert(manager.downloads.filter { $0.url == oldURL }.count == 1)
 
 		// Generic task IDs do not turn identical URL/header requests into different owners.
