@@ -17,13 +17,19 @@
       "iconURL": "https://raw.githubusercontent.com/miuirussia/RyukSign/refs/heads/main/repo-icon.png",
       "tintColor": "C96FAD",
       "category": "utilities",
-      "version": "4.9.0-r1",
-      "versionDate": "2026-12-25T14:35:48Z",
+      "version": "4.9.0-r2",
+      "versionDate": "2026-12-31T11:19:28Z",
       "versionDescription": "See the GitHub release notes.",
-      "downloadURL": "https://github.com/miuirussia/RyukSign/releases/download/v4.9.0-r1/RyukSign.ipa",
-      "size": 33245340,
+      "downloadURL": "https://github.com/miuirussia/RyukSign/releases/download/v4.9.0-r2/RyukSign.ipa",
+      "size": 37208823,
       "screenshotURLs": [],
       "versions": [
+        {
+          "version": "4.9.0-r2",
+          "date": "2026-12-31T11:19:28Z",
+          "size": 37208823,
+          "downloadURL": "https://github.com/miuirussia/RyukSign/releases/download/v4.9.0-r2/RyukSign.ipa"
+        },
         {
           "version": "4.9.0-r1",
           "date": "2026-12-25T14:35:48Z",
