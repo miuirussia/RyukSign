@@ -174,7 +174,7 @@ final class BatchJobRunner: ObservableObject {
 				continue
 			}
 
-			await _sign(at: index, options: _overrides[items[index].id] ?? _options.resolved(for: app), remaining: items.count - index)
+			await _sign(at: index, options: _overrides[items[index].id] ?? _options.resolved(for: app, recomputingManagedTweaks: true), remaining: items.count - index)
 		}
 	}
 
@@ -212,7 +212,7 @@ final class BatchJobRunner: ObservableObject {
 			await previous?.value
 			guard let index = items.firstIndex(where: { $0.id == id }), items[index].state == .held else { return }
 
-			var options = _overrides[id] ?? _options.resolved(for: items[index].app)
+			var options = _overrides[id] ?? _options.resolved(for: items[index].app, recomputingManagedTweaks: true)
 			options.escapeScan = false
 
 			_keepAlive.start()

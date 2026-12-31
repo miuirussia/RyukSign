@@ -179,7 +179,6 @@ final class SelfUpdateManager: NSObject, ObservableObject {
 				Self.compare($0.version, $1.version) == .orderedAscending
 			}
 			latest = latestSemver ?? releases.first { !$0.isPrerelease } ?? releases.first
-			UserDefaults.standard.set(Date(), forKey: Keys.lastCheck)
 			recomputeAvailable()
 		} catch {
 			Logger.misc.error("Self-update check failed: \(error.localizedDescription)")

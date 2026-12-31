@@ -21,6 +21,14 @@ struct SourceUserAgentTests {
 		assert(SourceUserAgent.value(for: first, selection: .init(), defaults: defaults) == nil)
 		assert(SourceUserAgent.value(for: first, selection: .init(value: "AltStore/2.0"), defaults: defaults) == "AltStore/2.0")
 		assert(SourceUserAgent.value(for: first, defaults: defaults) == "Feather/1.0")
+		let changed = first.appending(queryItems: [URLQueryItem(name: "nightlies", value: "1")])
+		SourceUserAgent.copyOverride(from: first, to: changed, defaults: defaults)
+		assert(SourceUserAgent.value(for: changed, defaults: defaults) == "Feather/1.0")
+		assert(SourceUserAgent.value(for: first, defaults: defaults) == "Feather/1.0")
+		SourceUserAgent.copyOverride(from: changed, to: first, defaults: defaults)
+		assert(SourceUserAgent.value(for: first, defaults: defaults) == "Feather/1.0")
+		SourceUserAgent.copyOverride(from: URL(string: "https://example.com/unconfigured")!, to: changed, defaults: defaults)
+		assert(SourceUserAgent.storedValue(for: changed, defaults: defaults) == nil)
 		let reopened = UserDefaults(suiteName: suite)!
 		assert(SourceUserAgent.value(for: first, defaults: reopened) == "Feather/1.0")
 

@@ -69,6 +69,11 @@ enum SourceUserAgent {
 		defaults.set(values, forKey: settingsKey)
 	}
 
+	/// A source's options change its URL, but not its request preference. Keep the old key for history/retry.
+	static func copyOverride(from oldURL: URL, to newURL: URL, defaults: UserDefaults = .standard) {
+		set(storedValue(for: oldURL, defaults: defaults), for: newURL, defaults: defaults)
+	}
+
 	static func headers(for url: URL, selection: Selection? = nil) -> [String: String] {
 		value(for: url, selection: selection).map { ["User-Agent": $0] } ?? [:]
 	}

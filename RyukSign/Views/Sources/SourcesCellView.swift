@@ -176,6 +176,7 @@ extension SourcesCellView {
 				if option == \.nightlies, isOn, GitHubTokens.shared.all.isEmpty { _isAddingToken = true }
 				var gitHub = gitHub
 				gitHub[keyPath: option] = isOn
+				if let oldURL = source.sourceURL { SourceUserAgent.copyOverride(from: oldURL, to: gitHub.url) }
 				source.sourceURL = gitHub.url
 				Storage.shared.saveContext()
 				Task { await _viewModel.reload([source]) }

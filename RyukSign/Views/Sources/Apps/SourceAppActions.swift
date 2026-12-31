@@ -48,21 +48,35 @@ enum SourceAppActions {
 		}
 	}
 
-	static func libraryCopy(of app: ASRepository.App) -> LibraryCopy? {
+	static func libraryCopy(
+		of app: ASRepository.App,
+		version requested: ASRepository.App.Version? = nil,
+		from source: String? = nil,
+		in library: [AppInfoPresentable]? = nil
+	) -> LibraryCopy? {
 		let origins = AppOrigins.shared.all
 		let name = app.currentName.lowercased()
+		let sourceID = AppUpdateChecker.shared.origin(for: app, source: source)?.source
 
-		let copies = Storage.shared.getAllApps().compactMap { item -> LibraryCopy? in
+		let copies = (library ?? Storage.shared.getAllApps()).compactMap { item -> LibraryCopy? in
 			guard let uuid = item.uuid else { return nil }
 			let origin = origins[uuid]
-			let isSameFile = origin?.downloadURL != nil && origin?.downloadURL == app.currentDownloadUrl
 			let isSameApp = app.id.map { !$0.isEmpty && ($0 == item.originalIdentifier || $0 == item.identifier || (app.bundleID == nil && $0 == origin?.appID)) } ?? false
-			guard isSameFile || isSameApp || item.name?.lowercased() == name else { return nil }
+			// Names remain a fallback for imports without source identity.
+			let matchesName = item.name?.lowercased() == name && origin?.appID == nil
+			guard isSameApp || matchesName else { return nil }
+			let version = AppUpdateChecker.installedVersion(source: origin?.version, bundle: item.version ?? "")
+			let url = requested == nil ? app.currentDownloadUrl : requested?.downloadURL
+			let isSameFile = url != nil && origin?.downloadURL == url
+				&& app.id != nil && origin?.appID == app.id
+				&& sourceID != nil && origin?.source == sourceID
+				&& (origin?.version ?? item.version) == (requested?.version ?? app.currentVersion)
+			if requested != nil, !isSameFile { return nil }
 			return LibraryCopy(
 				uuid: uuid,
 				isSigned: item.isSigned,
 				isOffloaded: AppOffload.shared.contains(item),
-				version: AppUpdateChecker.installedVersion(source: origin?.version, bundle: item.version ?? ""),
+				version: version,
 				isSameFile: isSameFile
 			)
 		}

@@ -116,7 +116,11 @@ struct Options: Codable, Equatable {
 	/// Scan binaries for escape code before signing
 	var escapeScan: Bool
 	/// Resolved tweak injections for this sign; per-sign working copy only. Optional so old saved options decode.
-	var tweakInjections: [TweakInjectionSpec]? = nil
+	var tweakInjections: [TweakInjectionSpec]? = nil {
+		didSet { needsManagedTweakResolution = false }
+	}
+	/// Converted legacy globals still need per-app managed tweaks until a selection is made.
+	var needsManagedTweakResolution = false
 	/// Raw Info.plist overrides for this sign, kept as an XML plist blob so any value type survives.
 	var infoPlistOverrides: Data? = nil
 	/// Info.plist keys stripped from the bundle for this sign.
@@ -312,6 +316,17 @@ extension Options {
 		escapeScan = try c.decodeIfPresent(Bool.self, forKey: .escapeScan) ?? d.escapeScan
 		// try? so a stale per-sign blob drops instead of resetting the whole struct.
 		tweakInjections = try? c.decode([TweakInjectionSpec].self, forKey: .tweakInjections)
+		let needsManagedResolution = try c.decodeIfPresent(Bool.self, forKey: .needsManagedTweakResolution) ?? (tweakInjections == nil)
+		let legacy = try LegacyInjectionFiles(from: decoder).injectionFiles ?? []
+		var manualURLs = Set((tweakInjections ?? []).filter { !$0.isManaged }.flatMap(\.files).map(\.fileURL))
+		for url in legacy where manualURLs.insert(url).inserted {
+			var config = TweakInjectConfig.default
+			config.targeting = injectIntoExtensions ? .all : .mainOnly
+			let file = TweakInjectionFile(fileURL: url, fileName: url.lastPathComponent, fileType: TweakFileType(fileExtension: url.pathExtension), config: config)
+			if tweakInjections == nil { tweakInjections = [] }
+			tweakInjections?.append(TweakInjectionSpec(displayName: file.fileName, isManaged: false, files: [file]))
+		}
+		needsManagedTweakResolution = needsManagedResolution
 		infoPlistOverrides = try? c.decode(Data.self, forKey: .infoPlistOverrides)
 		infoPlistRemovals = try? c.decode([String].self, forKey: .infoPlistRemovals)
 		experiment_supportLiquidGlass = try c.decodeIfPresent(Bool.self, forKey: .experiment_supportLiquidGlass) ?? d.experiment_supportLiquidGlass
@@ -321,6 +336,10 @@ extension Options {
 		post_installAppAfterSigned = try c.decodeIfPresent(Bool.self, forKey: .post_installAppAfterSigned) ?? d.post_installAppAfterSigned
 		post_deleteAppAfterSigned = try c.decodeIfPresent(Bool.self, forKey: .post_deleteAppAfterSigned) ?? d.post_deleteAppAfterSigned
 	}
+}
+
+private struct LegacyInjectionFiles: Decodable {
+	let injectionFiles: [URL]?
 }
 
 // MARK: - LocalizedDescribable

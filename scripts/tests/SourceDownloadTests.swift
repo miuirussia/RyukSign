@@ -39,6 +39,7 @@ enum ASRepository {
 		var iconURL: URL? { URL(string: "https://example.com/icon.png") }
 	}
 }
+struct SourcesViewModel { static let shared = Self(); func sourceID(for source: String?) -> String? { source } }
 struct AppUpdate { struct Candidate { let app: ASRepository.App }; let candidates: [Candidate] }
 struct AppUpdateChecker {
 	static let shared = Self()
@@ -372,12 +373,35 @@ struct SourceDownloadTests {
 	}
 
 	@MainActor
+	static func testVersionRequestLookup() {
+		let manager = DownloadManager()
+		let url = URL(string: "https://example.com/shared.ipa")!
+		let source = URL(string: "https://example.com/source")!
+		let app = ASRepository.App(currentUniqueId: "owner", sourceURL: source, currentDownloadUrl: url)
+		let version = ASRepository.App.Version(version: "1", downloadURL: url)
+		_ = manager.startDownload(from: url)
+		_ = manager.startDownload(for: ASRepository.App(currentUniqueId: "other", sourceURL: source, currentDownloadUrl: url), version: version)
+		_ = manager.startDownload(for: app)
+		let expected = manager.startDownload(for: app, version: version)!
+		assert(manager.getDownload(for: app, version: version) === expected)
+		assert(manager.versionHistoryLookup(app, version) === expected)
+		SourceUserAgent.values[source] = "Changed/1"
+		defer { SourceUserAgent.values = [:] }
+		assert(manager.getDownload(for: app, version: version) == nil)
+		let changed = manager.startDownload(for: app, version: version)!
+		assert(manager.getDownload(for: app, version: version) === changed)
+		assert(manager.getDownload(for: app, version: .init(version: "missing", downloadURL: url)) == nil)
+		assert(manager.getDownload(for: app, version: .init(version: "1", downloadURL: nil)) == nil)
+	}
+
+	@MainActor
 	static func main() async throws {
 		UserDefaults.standard.register(defaults: [DownloadManager.keepRecentKey: true])
 		try testPersistentRequestContext()
 		testGlobalUserAgentAndExplicitSource()
 		testHistoryIDCollisions()
 		testSharedURLVersions()
+		testVersionRequestLookup()
 		testDefaultCallerDedup()
 		testStableNavigation()
 		testBackgroundRecovery()

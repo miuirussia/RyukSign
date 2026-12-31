@@ -426,6 +426,9 @@ class TweakHandler {
 				let destinationURL = _app.appendingPathComponent("Frameworks").appendingPathComponent(url.lastPathComponent)
 				try _place(url, at: destinationURL)
 				try await _handleDylib(framework: destinationURL, intoMainApp: intoMainApp)
+				if let fexe = Bundle(url: destinationURL)?.executableURL?.lastPathComponent {
+					collected.append("\(destinationURL.lastPathComponent)/\(fexe)")
+				}
 			case "bundle":
 				let destinationURL = _app.appendingPathComponent(url.lastPathComponent)
 				try _fileManager.moveFileIfNeeded(from: url, to: destinationURL)

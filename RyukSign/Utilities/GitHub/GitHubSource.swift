@@ -244,8 +244,8 @@ extension GitHubSource {
 		])
 	}
 
-	func versions(of app: String, page: Int) async throws -> (versions: [ASRepository.App.Version], hasMore: Bool) {
-		let headers = SourceUserAgent.headers(for: url)
+	func versions(of app: String, page: Int, sourceURL: URL? = nil) async throws -> (versions: [ASRepository.App.Version], hasMore: Bool) {
+		let headers = SourceUserAgent.headers(for: sourceURL ?? url)
 		let nightlyID = "\(id)/\(Self.nightlyPath)"
 		let isNightly = Self.isNightly(app)
 
@@ -319,7 +319,22 @@ extension GitHubSource {
 	}
 
 	private func _apps(from builds: [GitHubBuild], id: String, suffix: String? = nil) -> [[String: Any]] {
-		builds.apps(in: repo).map { app in
+		let apps = builds.apps(in: repo)
+		var retained = AppOrigins.shared.all.values.compactMap { origin -> GitHubAppIdentity.Retained? in
+			guard let appID = origin.appID, let url = origin.downloadURL else { return nil }
+			return .init(id: appID, url: url, version: origin.version ?? "", name: origin.name)
+		}
+		if let cached = SourceCache.data(for: url, userAgent: SourceUserAgent.value(for: url)),
+		   let repository = try? JSONDecoder().decode(ASRepository.self, from: cached.data) {
+			for app in repository.apps {
+				guard let appID = app.id else { continue }
+				for version in app.versions ?? [] {
+					if let url = version.downloadURL { retained.append(.init(id: appID, url: url, version: version.version, name: app.name)) }
+				}
+			}
+		}
+		let identifiers = GitHubAppIdentity.identifiers(for: apps, namespace: id, retained: retained)
+		return apps.map { app in
 			let versions = app.versions.map { version -> [String: Any] in
 				[
 					"version": version.name,
@@ -331,7 +346,7 @@ extension GitHubSource {
 			}
 
 			var entry: [String: Any] = [
-				"bundleIdentifier": app.key.isEmpty ? id : "\(id)/\(app.key)",
+				"bundleIdentifier": identifiers[app.key]!,
 				"name": [app.name, suffix].compactMap { $0 }.joined(separator: " "),
 				"subtitle": name,
 				"developerName": owner,

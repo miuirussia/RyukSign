@@ -48,6 +48,12 @@ struct ProvisioningProfile: Identifiable {
 	func entitlements(for bundleID: String) -> [String: Any] {
 		var entitlements = entitlements
 		if let team = _applicationID.first { entitlements["application-identifier"] = "\(team).\(bundleID)" }
+		// Profile allowlists can grant a prefix; signatures must claim concrete groups.
+		if let groups = entitlements["keychain-access-groups"] as? [String] {
+			entitlements["keychain-access-groups"] = groups.map {
+				$0.hasSuffix("*") ? String($0.dropLast()) + bundleID : $0
+			}
+		}
 		return entitlements
 	}
 }

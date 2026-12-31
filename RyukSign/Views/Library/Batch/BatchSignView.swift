@@ -281,7 +281,7 @@ struct BatchSignView: View {
 	}
 
 	private func _resolved(for app: AppInfoPresentable) -> Options {
-		guard let uuid = app.uuid else { return _options.resolved(for: app) }
+		guard let uuid = app.uuid else { return _options.resolved(for: app, recomputingManagedTweaks: true) }
 
 		if let override = _overrides[uuid] {
 			return override

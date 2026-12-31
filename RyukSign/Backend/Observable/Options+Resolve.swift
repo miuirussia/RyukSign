@@ -10,7 +10,7 @@ import Foundation
 // MARK: - Extension: Per-app resolution
 extension Options {
 	/// Has to run per app, a shared result would sign every app with the same bundle identifier
-	func resolved(for app: AppInfoPresentable) -> Options {
+	func resolved(for app: AppInfoPresentable, recomputingManagedTweaks: Bool = false) -> Options {
 		var options = self
 
 		if let identifier = _resolvedIdentifier(for: app) {
@@ -24,14 +24,14 @@ extension Options {
 			options.appName = newName
 		}
 
-		if options.tweakInjections == nil {
-			options.tweakInjections = Options.autoInjectSpecs(for: app)
+		if recomputingManagedTweaks || options.needsManagedTweakResolution || options.tweakInjections == nil {
+			options.tweakInjections = Options.autoInjectSpecs(for: app) + options.manualTweakInjections
 		}
 
 		return options
 	}
 
-	/// Drops everything customized for one app: identity, entitlements selection, Info.plist edits and tweaks.
+	/// Resets per-app identity and edits; manual files keep the legacy global behavior.
 	mutating func resetPerApp(for app: AppInfoPresentable) {
 		appName = nil
 		appIdentifier = nil
@@ -39,17 +39,23 @@ extension Options {
 		appEntitlementsFile = nil
 		infoPlistOverrides = nil
 		infoPlistRemovals = nil
-		tweakInjections = Options.autoInjectSpecs(for: app)
+		tweakInjections = Options.autoInjectSpecs(for: app) + manualTweakInjections
 	}
 
 	/// Saved options minus the per-app fields, so a batch cannot hand every app one identity.
+	/// Recompute managed tweaks for each app when resolving this base.
 	static var batchBase: Options {
 		var options = OptionsManager.shared.options
 		options.appName = nil
 		options.appIdentifier = nil
 		options.appVersion = nil
-		options.tweakInjections = nil
+		options.tweakInjections = options.manualTweakInjections
+		options.needsManagedTweakResolution = true
 		return options
+	}
+
+	private var manualTweakInjections: [TweakInjectionSpec] {
+		(tweakInjections ?? []).filter { !$0.isManaged }
 	}
 
 	mutating func copyIdentity(from other: Options) {

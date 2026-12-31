@@ -22,7 +22,7 @@ struct VersionHistoryView: View {
 	@State private var _hasMore: Bool
 	@State private var _isLoading = false
 	@State private var _isWaiting = false
-	@State private var _copies: [URL: AppInfoPresentable] = [:]
+	@State private var _copies: [ASRepository.App.Version: LibraryCopy] = [:]
 	@State private var _query = ""
 
 	init(app: ASRepository.App, source: ASRepository) {
@@ -55,6 +55,7 @@ struct VersionHistoryView: View {
 		.searchable(text: $_query, placement: .navigationBarDrawer(displayMode: .always))
 		.noResults(!_query.isEmpty && versions.isEmpty)
 		.onAppear(perform: _findCopies)
+		.onChange(of: _older) { _ in _findCopies() }
 		.onReceive(NotificationCenter.default.publisher(for: AppOrigins.didChange).receive(on: DispatchQueue.main)) { _ in _findCopies() }
 	}
 
@@ -91,12 +92,12 @@ struct VersionHistoryView: View {
 
 	@ViewBuilder
 	private func _action(_ version: ASRepository.App.Version) -> some View {
-		if let url = version.downloadURL {
-			if let download = _downloads.downloads.first(where: { $0.url == url }) {
+		if version.downloadURL != nil {
+			if let download = _downloads.getDownload(for: app, version: version, from: SourcesViewModel.shared.sourceID(for: source)) {
 				DownloadProgressButton(download: download)
-			} else if let copy = _copies[url] {
+			} else if let copy = _copies[version] {
 				Button {
-					copy.uuid.map(TabSelectionObserver.shared.navigateToLibraryWithHighlight(uuid:))
+					TabSelectionObserver.shared.navigateToLibraryWithHighlight(uuid: copy.uuid)
 				} label: {
 					RowPill(title: .localized(copy.isSigned ? "Signed" : "Imported"), style: .quiet)
 				}
@@ -141,10 +142,10 @@ struct VersionHistoryView: View {
 	}
 
 	private func _findCopies() {
-		let origins = AppOrigins.shared.all
-		_copies = Storage.shared.getAllApps().reduce(into: [:]) { copies, app in
-			guard let url = app.uuid.flatMap({ origins[$0]?.downloadURL }), copies[url]?.isSigned != true else { return }
-			copies[url] = app
+		let library = Storage.shared.getAllApps()
+		let sourceID = SourcesViewModel.shared.sourceID(for: source)
+		_copies = ((app.versions ?? []) + _older).reduce(into: [:]) { copies, version in
+			copies[version] = SourceAppActions.libraryCopy(of: app, version: version, from: sourceID, in: library)
 		}
 	}
 
@@ -153,7 +154,7 @@ struct VersionHistoryView: View {
 		_isLoading = true
 		defer { _isLoading = false }
 		do {
-			let older = try await gitHub.versions(of: id, page: _page)
+			let older = try await gitHub.versions(of: id, page: _page, sourceURL: app.sourceURL)
 			_older += older.versions
 			_hasMore = older.hasMore
 			// Pages without this app could go on for a while

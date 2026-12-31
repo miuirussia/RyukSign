@@ -24,6 +24,11 @@ lookup_start = manager.index("\tfunc getDownload(by")
 lookup_end = manager.index("\n\tfunc getDownloadIndex", lookup_start)
 source_start = manager.index("// MARK: - Source Apps")
 (out / "DownloadStart.swift").write_text("import Foundation\nextension DownloadManager {\n" + manager[start:end] + manager[lookup_start:lookup_end] + "\n}\n" + manager[source_start:])
+view = Path("RyukSign/Views/Sources/Apps/Detail/VersionHistoryView.swift").read_text()
+lookup = view.split("if let download = ", 1)[1].splitlines()[0].rsplit(" {", 1)[0]
+with (out / "DownloadStart.swift").open("a") as generated:
+    generated.write("\nextension DownloadManager { @MainActor func versionHistoryLookup(_ app: ASRepository.App, _ version: ASRepository.App.Version) -> Download? { let _downloads = self; let source: String? = nil; return " + lookup + " } }\n")
+
 download = Path("RyukSign/Backend/Observable/Download.swift").read_text()
 download = download[:download.index("\nstruct DownloadProgressSummary")]
 for module in ["UIKit", "UserNotifications", "BackgroundTasks", "ActivityKit"]:

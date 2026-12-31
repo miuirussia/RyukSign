@@ -33,16 +33,29 @@ struct GitHubBuild {
 	private static let _date = #"(?<!\d)20\d{2}[-_.]?\d{2}[-_.]?\d{2}(?!\d)"#
 	private static let _version = #"(?i)(?<![a-z0-9])v?\d+([._]\d+)+([-_.]?(alpha|beta|rc|build|b)?[-_.]?\d+)*"#
 
-	fileprivate func _title(of file: File) -> String {
+	private func _normalizedTitle(of file: File) -> String {
 		let name = file.name as NSString
 		let stem = ["ipa", "tipa", "zip"].contains(name.pathExtension.lowercased()) ? name.deletingPathExtension : file.name
 		let title = (_versionPatterns + [Self._date, Self._version])
 			.reduce(stem) { $0.replacingOccurrences(of: $1, with: " ", options: .regularExpression) }
 			.replacingOccurrences(of: #"[\s_.]+"#, with: " ", options: .regularExpression)
 			.replacingOccurrences(of: #"\s*-[\s-]*"#, with: "-", options: .regularExpression)
-			.trimmingCharacters(in: CharacterSet(charactersIn: "-+ "))
+			.trimmingCharacters(in: CharacterSet(charactersIn: "- "))
+		return title
+	}
+
+	fileprivate func _title(of file: File) -> String {
+		let title = _normalizedTitle(of: file)
+		let name = file.name as NSString
+		let stem = ["ipa", "tipa", "zip"].contains(name.pathExtension.lowercased()) ? name.deletingPathExtension : file.name
 		return title.isEmpty ? stem : title
 	}
+
+	static func identityKey(_ title: String) -> String {
+		title.lowercased().replacingOccurrences(of: " ", with: "-")
+	}
+
+	func identityKey(for file: File) -> String { Self.identityKey(_normalizedTitle(of: file)) }
 
 	fileprivate static func _version(in file: File) -> String? {
 		file.name.range(of: _version, options: .regularExpression).map {
@@ -87,33 +100,21 @@ extension [GitHubBuild] {
 
 	/// Expects the newest build first
 	func apps(in repo: String) -> [App] {
-		let titles = _withoutSharedEnding(map { build in build.files.map(build._title) })
+		let titles = map { build in build.files.map(build._title) }
 		let keys = titles.map { $0.map(GitHubBuild._key) }
 		let distinct = Set(keys.joined()).count
 		let total = keys.joined().count
 		// Projects ship the same few files every time, collections different apps under dates or "Latest"
 		let isCollection = distinct > 10 && total < distinct * Swift.max(3, count / 5)
 
-		let repoKey = GitHubBuild._key(repo)
-		// Only the oldest release counts, or a second file in a new one would change the identifier
-		var known: Set<String> = []
-		var mainKeys: Set<String> = []
-		for keys in keys.reversed() {
-			for key in keys where known.insert(key).inserted && keys.count == 1 && (!key.contains(where: \.isLetter) || _isRelated(key, repoKey)) {
-				mainKeys.insert(key)
-			}
-		}
+		let repoKey = GitHubBuild.identityKey(repo)
 
 		var apps: [App] = []
 		var indices: [String: Int] = [:]
-		for (build, (titles, keys)) in zip(self, zip(titles, keys)) {
-			var seen: Set<String> = []
-			for (file, (title, key)) in zip(build.files, zip(titles, keys)) {
-				var key = mainKeys.contains(key) ? repoKey : key
-				if !isCollection, !seen.insert(key).inserted {
-					key = title.lowercased().replacingOccurrences(of: " ", with: "-")
-				}
-				if key == repoKey { key = "" }
+		for (build, titles) in zip(self, titles) {
+			for (file, title) in zip(build.files, titles) {
+				let identity = build.identityKey(for: file)
+				let key = identity.isEmpty || identity == repoKey ? "" : identity
 
 				let version = App.Version(name: (isCollection ? GitHubBuild._version(in: file) : nil) ?? build.version, build: build, file: file)
 				if let index = indices[key] {
@@ -135,25 +136,5 @@ extension [GitHubBuild] {
 			apps[main].name = repo
 		}
 		return apps
-	}
-
-	private func _isRelated(_ lhs: String, _ rhs: String) -> Bool {
-		let (lhs, rhs) = (lhs.replacingOccurrences(of: "-", with: ""), rhs.replacingOccurrences(of: "-", with: ""))
-		return lhs.contains(rhs) || rhs.contains(lhs)
-	}
-
-	private func _withoutSharedEnding(_ titles: [[String]]) -> [[String]] {
-		var words = titles.map { $0.map { $0.split(separator: " ").map(String.init) } }
-		guard Set(titles.joined()).count > 3 else { return titles }
-		while true {
-			let all = words.joined()
-			let endings = Dictionary(grouping: all.compactMap(\.last), by: { $0 })
-			guard
-				let ending = endings.max(by: { $0.value.count < $1.value.count }), ending.value.count * 5 >= all.count * 4,
-				!all.contains([ending.key])
-			else { break }
-			words = words.map { $0.map { $0.last == ending.key ? Array<String>($0.dropLast()) : $0 } }
-		}
-		return words.map { $0.map { $0.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: "- ")) } }
 	}
 }

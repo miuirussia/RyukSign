@@ -49,7 +49,7 @@ final class AutoSignManager {
 	}
 
 	private static func _perform(_ app: AppInfoPresentable, installs: Bool, deletesOriginal: Bool, skipsEscapeScan: Bool) async -> Result<Signed, Error> {
-		var options = Options.batchBase.resolved(for: app)
+		var options = Options.batchBase.resolved(for: app, recomputingManagedTweaks: true)
 		if skipsEscapeScan { options.escapeScan = false }
 		let certificate = _certificate()
 

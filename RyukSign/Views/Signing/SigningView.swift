@@ -105,7 +105,9 @@ struct SigningView: View {
 					.presentationDragIndicator(.visible)
 			}
 		}
-		.onAppear { _temporaryOptions = _temporaryOptions.resolved(for: app) }
+		.onAppear {
+			_temporaryOptions = _temporaryOptions.resolved(for: app)
+		}
 		.onDisappear { UIApplication.shared.endEditing() }
     }
 }

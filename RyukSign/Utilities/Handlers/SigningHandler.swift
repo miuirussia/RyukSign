@@ -266,8 +266,15 @@ extension SigningHandler {
 			if _options.removeAppGroups {
 				entitlements.removeValue(forKey: "com.apple.security.application-groups")
 			}
-			if _options.keychainIsolation || _options.mergeEntitlements, let groups = _baseEntitlements()?["keychain-access-groups"] {
-				entitlements["keychain-access-groups"] = groups
+			if _options.keychainIsolation || _options.mergeEntitlements,
+			   let groups = _baseEntitlements()?["keychain-access-groups"] as? [String],
+			   let allowed = profile.entitlements["keychain-access-groups"] as? [String] {
+				let authorized = groups.filter { group in
+					allowed.contains { grant in
+						grant.hasSuffix("*") ? group.hasPrefix(grant.dropLast()) : group == grant
+					}
+				}
+				if !authorized.isEmpty { entitlements["keychain-access-groups"] = authorized }
 			}
 
 			let file = _uniqueWorkDir.appendingPathComponent(bundle.lastPathComponent + ".entitlements")

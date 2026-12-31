@@ -71,7 +71,7 @@ final class HeldApps: ObservableObject {
 
 	/// Scans again when the report is from before a restart
 	func scanModel(for item: Item, app: AppInfoPresentable) -> EscapeScanModel {
-		_reports[item.id].map(EscapeScanModel.init(report:)) ?? EscapeScanPresenter.model(for: app, options: Options.batchBase.resolved(for: app))
+		_reports[item.id].map(EscapeScanModel.init(report:)) ?? EscapeScanPresenter.model(for: app, options: Options.batchBase.resolved(for: app, recomputingManagedTweaks: true))
 	}
 
 	func sign(_ item: Item) {

@@ -64,6 +64,9 @@ jobs:
           sh scripts/test-release-version.sh
           python3 scripts/tests/test_update_repo.py
           python3 scripts/tests/test_release_version.py
+          python3 scripts/tests/test_upstream_regressions.py
+          python3 scripts/tests/test_accepted_identity_regressions.py
+          python3 scripts/tests/test_options_compatibility.py
 
       - name: Compile IPA
         env:

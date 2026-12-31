@@ -794,6 +794,18 @@ class DownloadManager: NSObject, ObservableObject {
 		downloads.first { $0.sourceAppID == app.currentUniqueId && $0.sourceURL == app.sourceURL }
 	}
 	
+	@MainActor
+	func getDownload(for app: ASRepository.App, version: ASRepository.App.Version, from source: String? = nil) -> Download? {
+		guard let url = version.downloadURL else { return nil }
+		let userAgent = app.sourceURL.flatMap { SourceUserAgent.value(for: $0) } ?? SourceUserAgent.defaultValue()
+		let origin = AppUpdateChecker.shared.origin(for: app, source: source, version: version.version)
+		return downloads.first {
+			!$0.onlyArchiving && $0.hasSourceAppOwner && $0.sourceAppID == app.currentUniqueId
+				&& $0.sourceURL == app.sourceURL && $0.url == url
+				&& $0.requestedVersion == version.version && $0.userAgent == userAgent && $0.origin == origin
+		}
+	}
+
 	func download(for update: AppUpdate) -> Download? {
 		update.candidates.lazy.compactMap { self.getDownload(for: $0.app) }.first
 	}
