@@ -54,6 +54,10 @@ enum SourceCache {
 		return (data, date)
 	}
 
+	static func date(for url: URL, userAgent: String? = nil) -> Date? {
+		try? _file(for: url, userAgent: userAgent).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+	}
+
 	static func isStale(_ date: Date) -> Bool {
 		switch refresh {
 		case .always: true

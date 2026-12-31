@@ -14,7 +14,6 @@ struct SourcesView: View {
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
 	@Environment(\.scenePhase) private var scenePhase
 	#if !NIGHTLY && !DEBUG
-	@AppStorage("Feather.shouldStar") private var _shouldStar: Int = 0
 	#endif
 	@StateObject var viewModel = SourcesViewModel.shared
 	@State private var _isAddingPresenting = false
@@ -552,10 +551,8 @@ struct SourcesView: View {
 				Button(.localized("New Group"), systemImage: "rectangle.stack.badge.plus") {
 					_groupEditor = GroupEditor()
 				}
-				if !_collections.hiddenApps.isEmpty {
-					Button(.localized("Hidden Apps"), systemImage: "eye.slash") {
-						_isShowingHiddenApps = true
-					}
+				Button(.localized("Hidden Apps"), systemImage: "eye.slash") {
+					_isShowingHiddenApps = true
 				}
 			}
 		} label: {
@@ -609,7 +606,9 @@ struct SourcesView: View {
 	}
 
 	private func _openAllRepositories() {
-		if _collections.home != .all { _shouldNavigateToAllRepos = true }
+		guard _collections.home != .all else { return }
+		// A push during the tab switch gets dropped
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _shouldNavigateToAllRepos = true }
 	}
 
 	private func handlePendingNavigation(_ pendingNavigation: AppNavigationManager.PendingAppNavigation?) {

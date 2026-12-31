@@ -48,6 +48,11 @@ final class SourcesViewModel: ObservableObject {
 	}
 
 	@MainActor
+	func refreshGitHubIcons() {
+		sources = sources.mapValues(GitHubAppInfo.applyIcons)
+	}
+
+	@MainActor
 	func reload(_ changed: [AltSource]) async {
 		while let running = currentFetchTask { await running.value }
 		for source in changed where !source.isDeleted {
@@ -62,9 +67,18 @@ final class SourcesViewModel: ObservableObject {
 	@MainActor
 	func refreshStale(_ sources: [AltSource]) async {
 		if currentFetchTask == nil {
+			guard !_isFresh(sources) else { return }
 			lastLoadedKey = nil
 		}
 		await fetchSources(sources)
+	}
+
+	@MainActor
+	private func _isFresh(_ sources: [AltSource]) -> Bool {
+		SourceCache.isEnabled && lastLoadedKey == key(for: sources) && sources.allSatisfy { source in
+			guard self.sources[source] != nil, let url = source.sourceURL else { return false }
+			return SourceCache.date(for: url, userAgent: SourceUserAgent.value(for: url)).map { !SourceCache.isStale($0) } ?? false
+		}
 	}
 
 	/// Loads every source's repository. Concurrent calls are serialized and coalesced.
@@ -152,19 +166,21 @@ final class SourcesViewModel: ObservableObject {
 
 		if cacheEnabled {
 			// Small sources shouldn't wait on huge catalogs.
-			await withTaskGroup(of: (index: Int, date: Date, repo: ASRepository)?.self) { group in
+			await withTaskGroup(of: (index: Int, date: Date, repo: ASRepository?)?.self) { group in
 				for (index, item) in items.enumerated() {
 					let url = item.url
 					let sourceURL = item.sourceURL
 					let userAgent = item.headers["User-Agent"]
+					let isLoaded = working[item.source] != nil
 					group.addTask(priority: .userInitiated) {
+						if isLoaded { return SourceCache.date(for: url, userAgent: userAgent).map { (index, $0, nil) } }
 						guard
 							let hit = SourceCache.data(for: url, userAgent: userAgent),
 							let repo = try? JSONDecoder().decode(ASRepository.self, from: hit.data)
 						else {
 							return nil
 						}
-						return (index, hit.date, repo.withSourceURL(sourceURL))
+						return (index, hit.date, GitHubAppInfo.applyIcons(to: repo.withSourceURL(sourceURL)))
 					}
 				}
 
@@ -172,8 +188,8 @@ final class SourcesViewModel: ObservableObject {
 					guard let hit else { continue }
 					let source = items[hit.index].source
 					items[hit.index].cachedAt = hit.date
-					if working[source] == nil {
-						working[source] = hit.repo
+					if let repo = hit.repo {
+						working[source] = repo
 						sources = working
 					}
 				}
@@ -202,12 +218,12 @@ final class SourcesViewModel: ObservableObject {
 
 					group.addTask {
 						let repo: ASRepository? = await withCheckedContinuation { continuation in
-							service.fetch(from: url, headers: headers, onData: { data in
+							service.fetchSource(from: url, headers: headers, onData: { data in
 								if let cacheURL { SourceCache.store(data, for: cacheURL, userAgent: headers["User-Agent"]) }
 							}) { (result: RepositoryDataHandler) in
 								switch result {
 								case .success(let repo):
-									continuation.resume(returning: repo.withSourceURL(sourceURL))
+									continuation.resume(returning: GitHubAppInfo.applyIcons(to: repo.withSourceURL(sourceURL)))
 								case .failure(let error):
 									Logger.misc.error("Source fetch FAILED \(url.absoluteString, privacy: .public): \(error.localizedDescription, privacy: .public)")
 									continuation.resume(returning: nil)
@@ -231,7 +247,7 @@ final class SourcesViewModel: ObservableObject {
 				}
 			}
 
-			self.sources = working
+			self.sources = working.mapValues(GitHubAppInfo.applyIcons)
 		}
 
 		Logger.misc.info("fetchSources DONE: \(working.count, privacy: .public)/\(items.count, privacy: .public) loaded")

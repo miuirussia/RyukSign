@@ -3,8 +3,13 @@ import Foundation
 // Production Download, startDownload, source-app lookup, history and navigation run with inert
 // sessions. No network or global preferences; staging is in the harness's temp dir.
 typealias URLSessionDownloadTask = TestTask
+typealias URLSessionTask = TestTask
 final class TestTask {
 	var priority: Float = 0
+	var taskDescription: String?
+	var originalRequest: URLRequest?
+	enum State { case running, suspended, canceling, completed }
+	var state: State = .running
 	var resumeCount = 0
 	func resume() { resumeCount += 1 }
 }
@@ -15,6 +20,7 @@ final class TestSession {
 		return TestTask()
 	}
 	func downloadTask(withResumeData data: Data) -> TestTask { TestTask() }
+	func getAllTasks(completionHandler: @escaping ([TestTask]) -> Void) { completionHandler([]) }
 }
 extension FileManager {
 	var downloadStaging: URL { URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true) }
@@ -60,9 +66,11 @@ enum SourceUserAgent {
 	static func defaultValue() -> String? { custom }
 	static func value(for url: URL) -> String? { values[url] ?? custom }
 }
-enum RyukSignAPI {
-	static func applyAuthHeaders(to request: inout URLRequest) {
-		request.setValue("test-premium-identity", forHTTPHeaderField: "ryukSignUUID")
+enum GitHubToken {
+	static func covers(_ url: URL?) -> Bool { url?.scheme == "https" && url?.host == "api.github.com" }
+	static func authorize(_ request: inout URLRequest) {
+		guard covers(request.url) else { return }
+		request.setValue("Bearer fixture-token", forHTTPHeaderField: "Authorization")
 	}
 }
 final class UIApplication {
@@ -76,6 +84,9 @@ final class DownloadManager {
 	var downloads: [Download] = []
 	var recent: [DownloadRecord] = []
 	var objectWillChange = TestPublisher()
+	var hasDeliveredBackgroundEvents = false
+	var backgroundCompletionHandler: (() -> Void)?
+	var processingDownloads: [Download] { downloads.filter { $0.isImporting || $0.isSigning } }
 	var isAppInBackground = false
 	var _backgroundSession: TestSession! = TestSession()
 	var _foregroundSession: TestSession! = TestSession()
@@ -89,7 +100,9 @@ final class DownloadManager {
 	func startArchive(from url: URL, id: String, appName: String?) -> Download {
 		Download(id: id, url: url, onlyArchiving: true, appName: appName)
 	}
+	func getDownloadIndex(by id: String) -> Int? { downloads.firstIndex { $0.id == id } }
 	func startProgressTimer() {}
+	func resumeAllDownloads() {}
 	func ensureKeepAlive() {}
 	func startLiveActivityIfNeeded() {}
 	func loadResumeData(for download: Download) -> Data? { nil }
@@ -109,6 +122,7 @@ struct Storage {
 final class DownloadHistory {
 	static let shared = DownloadHistory()
 	var records: [DownloadRecord] = []
+	var interrupted: [DownloadRecord] = []
 	func settle(_ downloadID: String) { records.removeAll { $0.failed && $0.downloadID == downloadID } }
 	func add(_ record: DownloadRecord, icon: URL?) { records.insert(record, at: 0) }
 	func remove(_ removed: [DownloadRecord]) {
@@ -312,6 +326,52 @@ struct SourceDownloadTests {
 	}
 
 	@MainActor
+	static func testBackgroundRecovery() {
+		let source = URL(string: "https://github.com/example/apps")!
+		let url = URL(string: "https://api.github.com/repos/example/apps/releases/assets/123")!
+		let app = ASRepository.App(currentUniqueId: "github-app", sourceURL: source, currentDownloadUrl: url)
+		SourceUserAgent.values[source] = "FixtureClient/2.0"
+		defer {
+			SourceUserAgent.values = [:]
+			DownloadHistory.shared.records = []
+			DownloadHistory.shared.interrupted = []
+		}
+		let manager = DownloadManager()
+		let first = manager.startDownload(for: app, then: .install)!
+		let changed = manager.startDownload(from: url, id: first.id, userAgent: "OtherClient/1.0")
+		assert(first.task?.taskDescription == first.id && changed.task?.taskDescription == changed.id)
+		assert(changed.id != first.id)
+		let request = manager._foregroundSession.requests[0]
+		assert(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token")
+		assert(request.value(forHTTPHeaderField: "User-Agent") == "FixtureClient/2.0")
+		manager.record(first, outcome: .failed)
+		let record = manager.recent[0]
+		DownloadHistory.shared.interrupted = [record]
+
+		let reopened = DownloadManager()
+		reopened.recent = [record]
+		let task = TestTask()
+		task.taskDescription = record.downloadID
+		let restored = reopened.adopt(task)!
+		assert(restored.task === task && restored.isActive && reopened.recent.isEmpty)
+		assert(restored.sourceAppID == first.sourceAppID && restored.hasSourceAppOwner)
+		assert(restored.sourceURL == source && restored.userAgent == first.userAgent)
+		assert(restored.requestedVersion == first.requestedVersion && restored.origin == first.origin)
+		assert(restored.action == .install && restored.iconURL == first.iconURL)
+		assert(reopened.download(of: app) === restored && reopened.adopt(task) == nil)
+
+		var completed = false
+		reopened.hasDeliveredBackgroundEvents = true
+		reopened.backgroundCompletionHandler = { completed = true }
+		restored.beginImport()
+		reopened.finishBackgroundEvents()
+		assert(!completed && reopened.hasDeliveredBackgroundEvents)
+		restored.endImport()
+		reopened.finishBackgroundEvents()
+		assert(completed && !reopened.hasDeliveredBackgroundEvents && reopened.backgroundCompletionHandler == nil)
+	}
+
+	@MainActor
 	static func main() async throws {
 		UserDefaults.standard.register(defaults: [DownloadManager.keepRecentKey: true])
 		try testPersistentRequestContext()
@@ -320,6 +380,7 @@ struct SourceDownloadTests {
 		testSharedURLVersions()
 		testDefaultCallerDedup()
 		testStableNavigation()
+		testBackgroundRecovery()
 		let manager = DownloadManager()
 		let url = URL(string: "https://example.com/app.ipa")!
 		let oldURL = URL(string: "https://example.com/old.ipa")!

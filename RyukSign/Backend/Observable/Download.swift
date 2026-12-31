@@ -22,6 +22,9 @@ class Download: Identifiable, @unchecked Sendable {
 
 	/// Network drops resume on their own, this one waits for the user
 	var isPausedByUser = false
+	var retries = 0
+	/// Getting further than this makes the next lost connection a new one
+	var bytesWhenLost: Int64 = 0
 
 	var phase: DownloadPhase {
 		if isSigning { return .signing }
@@ -43,7 +46,6 @@ class Download: Identifiable, @unchecked Sendable {
 
 	var task: URLSessionDownloadTask?
 	var resumeData: Data?
-	var pendingFileURL: URL?
 	
 	let id: String
 	/// Stable owner for UI lookup and retry, even if a conflicting request changes `id`.
@@ -124,7 +126,6 @@ class Download: Identifiable, @unchecked Sendable {
 
 	func endImport() {
 		isImporting = false
-		pendingFileURL = nil
 		// Import's asynchronous reader has finished before this is called.
 		removeStagedFiles()
 	}

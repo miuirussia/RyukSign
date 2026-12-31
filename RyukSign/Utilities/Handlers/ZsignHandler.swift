@@ -10,20 +10,24 @@ import Zsign
 import UIKit
 
 final class ZsignHandler {
-	var hadError: Error?
-	
 	private var _appUrl: URL
 	private var _options: Options
 	private var _certificate: CertificatePair?
+	private let _profile: ProvisioningProfile?
+	private let _extensionProfiles: [String: (provision: String, entitlements: String)]
 	
 	init(
 		appUrl: URL,
 		options: Options = OptionsManager.shared.options,
-		cert: CertificatePair? = nil
+		cert: CertificatePair? = nil,
+		profile: ProvisioningProfile? = nil,
+		extensionProfiles: [String: (provision: String, entitlements: String)] = [:]
 	) {
 		self._appUrl = appUrl
 		self._options = options
 		self._certificate = cert
+		self._profile = profile
+		self._extensionProfiles = extensionProfiles
 	}
 	
 	func disinject() async throws {
@@ -49,35 +53,19 @@ final class ZsignHandler {
 		StdoutCapture.shared.start { SigningLog.shared.info($0) }
 		defer { StdoutCapture.shared.stop() }
 
-		let _ = Zsign.sign(
+		let mainProfile = Storage.shared.getFile(.provision, from: cert)
+		let provision = _profile?.url ?? mainProfile
+		let isSigned = Zsign.sign(
 			appPath: _appUrl.relativePath,
-			provisionPath: Storage.shared.getFile(.provision, from: cert)?.path ?? "",
+			provisionPath: provision?.path ?? "",
 			p12Path: Storage.shared.getFile(.certificate, from: cert)?.path ?? "",
 			p12Password: cert.password ?? "",
 			entitlementsPath: _options.appEntitlementsFile?.path ?? "",
-			removeProvision: _options.removeProvisioning,
-			completion: { success in
-				if !success {
-					self.hadError = SigningFileHandlerError.signFailed
-				}
-			}
+			profiles: _extensionProfiles,
+			// The device only knows the main one already
+			removeProvision: _options.removeProvisioning && provision?.lastPathComponent == mainProfile?.lastPathComponent,
+			completion: { _ in }
 		)
-	}
-	
-	func adhocSign() async throws {
-		StdoutCapture.shared.start { SigningLog.shared.info($0) }
-		defer { StdoutCapture.shared.stop() }
-
-		let _ = Zsign.sign(
-			appPath: _appUrl.relativePath,
-			entitlementsPath: _options.appEntitlementsFile?.path ?? "",
-			adhoc: true,
-			removeProvision: _options.removeProvisioning,
-			completion: { success in
-				if !success {
-					self.hadError = SigningFileHandlerError.signFailed
-				}
-			}
-		)
+		guard isSigned else { throw SigningFileHandlerError.signFailed }
 	}
 }

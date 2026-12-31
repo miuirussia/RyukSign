@@ -29,7 +29,7 @@ extension SourceAppsTableRepresentableView.Coordinator {
         func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             let cell = tableView.dequeueReusableCell(withIdentifier: "AppCell", for: indexPath)
 
-            cell.backgroundColor = .clear
+            cell.backgroundColor = .systemBackground
             cell.selectionStyle = .default
 
             guard let entry = getEntry(at: indexPath) else {
@@ -125,7 +125,7 @@ extension SourceAppsTableRepresentableView.Coordinator {
         }
 
         func sectionIndexTitles(for tableView: UITableView) -> [String]? {
-            guard sortOption == .name else { return nil }
+            guard cache.sortOption == .name else { return nil }
             // Only offer letters currently rendered, so an index tap can't hit an unrendered section.
             let sections = visibleWindow().sections
             return sections > 0 ? Array(cache.sectionTitles.prefix(sections)) : nil
@@ -158,14 +158,24 @@ extension SourceAppsTableRepresentableView.Coordinator {
                     image: UIImage(systemName: isFavorite ? "star.slash" : "star")
                 ) { _ in collections.toggleFavorite(app, in: entry.source) }
             ]
-            if let uuid = SourceAppActions.libraryUUID(of: app) {
-                top.insert(UIAction(title: .localized("View in Library"), image: UIImage(systemName: "square.grid.2x2")) { _ in
-                    TabSelectionObserver.shared.navigateToLibraryWithHighlight(uuid: uuid)
-                }, at: 0)
+            if let copy = SourceAppActions.libraryCopy(of: app) {
+                top.insert(contentsOf: [
+                    UIAction(title: copy.downloadTitle, image: UIImage(systemName: "arrow.down.circle")) { _ in
+                        SourceAppActions.download(app, from: sourceID, version: nil)
+                    },
+                    UIAction(title: .localized("View in Library"), image: UIImage(systemName: "square.grid.2x2")) { _ in
+                        TabSelectionObserver.shared.navigateToLibraryWithHighlight(uuid: copy.uuid)
+                    }
+                ], at: 0)
             }
-            if let bundleID = app.id {
+            if let bundleID = app.bundleID {
                 top.append(UIAction(title: .localized("View on App Store"), image: UIImage(systemName: "bag")) { _ in
                     SourceAppActions.openAppStore(bundleID)
+                })
+            }
+            if let page = SourceAppActions.gitHubPage(of: app, in: entry.source) {
+                top.append(UIAction(title: .localized("Open in GitHub"), image: UIImage(systemName: "arrow.up.forward.app")) { _ in
+                    UIApplication.shared.open(page)
                 })
             }
             top.append(UIMenu(
@@ -190,32 +200,50 @@ extension SourceAppsTableRepresentableView.Coordinator {
             guard let bundleID = app.id else { return UIMenu(children: top) }
 
             var bottom: [UIMenuElement] = []
-            if collections.isHidden(app, in: entry.source) {
+            if let filter = collections.hidden.filter(hiding: app, in: entry.source) {
+                bottom.append(UIAction(title: .localized("Edit Filter"), image: UIImage(systemName: "eye")) { _ in
+                    SourceFilterEditorView.present(filter)
+                })
+            } else if collections.hidden.contains(app, in: entry.source) {
                 bottom.append(UIAction(title: .localized("Unhide"), image: UIImage(systemName: "eye")) { _ in
                     collections.unhide(app, in: entry.source)
                 })
             } else {
-                bottom.append(UIMenu(title: .localized("Hide App"), image: UIImage(systemName: "eye.slash"), children: [
-                    UIAction(title: .localized("In This Source"), image: UIImage(systemName: "eye.slash")) { _ in
+                var hide = [
+                    UIAction(title: .localized("In This Source"), image: UIImage(systemName: "square.3.layers.3d.top.filled")) { _ in
                         SourceAppActions.hide(app, in: entry.source)
                     },
-                    UIAction(title: .localized("In All Sources"), image: UIImage(systemName: "eye.slash.circle")) { _ in
+                    UIAction(title: .localized("In All Sources"), image: UIImage(systemName: "square.3.layers.3d")) { _ in
                         SourceAppActions.hide(app, in: nil)
                     }
-                ]))
+                ]
+                if let developer = SourceAppActions.developer(of: app) {
+                    hide.append(UIAction(title: .localized("All from %@", arguments: developer), image: UIImage(systemName: "person.crop.circle.badge.xmark")) { _ in
+                        SourceAppActions.hide(developer: developer, in: entry.source)
+                    })
+                }
+                hide.append(UIAction(title: .localized("New Filter"), image: UIImage(systemName: "text.magnifyingglass")) { _ in
+                    SourceAppActions.addFilter(for: app, in: entry.source)
+                })
+                bottom.append(UIMenu(title: .localized("Hide App"), image: UIImage(systemName: "eye.slash"), children: hide))
             }
-            if AppUpdateChecker.shared.libraryKeys.contains(bundleID) {
-                let isIgnored = SkippedUpdatesManager.shared.isIgnored(bundleID)
+            if let key = AppUpdateChecker.shared.key(for: app) {
+                bottom.append(UIAction(
+                    title: MenuAction.updateSource.title,
+                    subtitle: AppUpdateChecker.shared.pinnedSource(for: key)?.name,
+                    image: UIImage(systemName: MenuAction.updateSource.systemImage)
+                ) { _ in UpdateSourceView.present(for: key, openedFrom: sourceID) })
+                let isIgnored = SkippedUpdatesManager.shared.isIgnored(key)
                 bottom.append(UIAction(
                     title: isIgnored ? .localized("Resume Updates") : .localized("Ignore Updates"),
                     image: UIImage(systemName: isIgnored ? "bell" : "bell.slash")
-                ) { _ in SkippedUpdatesManager.shared.toggle(bundleID) })
+                ) { _ in SkippedUpdatesManager.shared.toggle(key) })
             }
             return UIMenu(children: top + [UIMenu(options: .displayInline, children: bottom)])
         }
 
         func getEntry(at indexPath: IndexPath) -> (source: ASRepository, app: ASRepository.App)? {
-            switch sortOption {
+            switch cache.sortOption {
             case .default:
                 return sortedApps[safe: indexPath.row]
             case .name:
@@ -228,7 +256,7 @@ extension SourceAppsTableRepresentableView.Coordinator {
         }
         
         func getSectionTitle(for section: Int) -> String {
-            switch sortOption {
+            switch cache.sortOption {
             case .default:
                 return .localized("%lld Apps", arguments: sortedApps.count)
             case .name, .date: 

@@ -33,7 +33,7 @@ history = Path("RyukSign/Backend/Observable/DownloadHistory.swift").read_text()
 (out / "DownloadRecord.swift").write_text(history[:history.index("\nfinal class DownloadHistory")])
 formatting = Path("RyukSign/Views/Download/DownloadFormatting.swift").read_text()
 navigation_start = formatting.index("struct DownloadNavigationHelper {")
-navigation_end = formatting.index("\nextension Double {", navigation_start)
+navigation_end = len(formatting)
 (out / "DownloadNavigation.swift").write_text(formatting[navigation_start:navigation_end])
 
 PY

@@ -101,7 +101,7 @@ struct ActiveDownloadRow: View {
 		}
 		if !download.isManual, !download.onlyArchiving {
 			Button(.localized("Show in Sources"), systemImage: TabEnum.sources.icon) {
-				leave { AppNavigationManager.shared.navigateToApp(appId: download.id, appName: download.fileName, sourceIdentifier: download.origin?.source) }
+				leave { AppNavigationManager.shared.navigateToApp(appId: download.sourceAppID, appName: download.fileName, sourceIdentifier: download.origin?.source) }
 			}
 		}
 		if let onSelect {

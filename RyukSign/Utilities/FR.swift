@@ -200,7 +200,7 @@ enum FR {
 		userAgent: SourceUserAgent.Selection? = nil,
 		competion: @escaping (Result<String, Error>) -> Void
 	) {
-		guard let url = URL(string: urlString) else {
+		guard let url = GitHubSource(text: urlString)?.url ?? URL(string: urlString) else {
 			let error = NSError(domain: "Feather", code: 0, userInfo: [NSLocalizedDescriptionKey: String.localized("Invalid URL")])
 			if showAlerts {
 				DispatchQueue.main.async {
@@ -212,7 +212,7 @@ enum FR {
 		}
 
 		let headers = SourceUserAgent.headers(for: url, selection: userAgent)
-		NBFetchService().fetch(from: url, headers: headers) { (result: Result<ASRepository, Error>) in
+		NBFetchService().fetchSource(from: url, headers: headers) { (result: Result<ASRepository, Error>) in
 			DispatchQueue.main.async {
 				switch result {
 				case .success(let data):
@@ -311,7 +311,7 @@ enum FR {
 
 	/// Fetches catalogs using each source's User-Agent preference.
 	static func fetchRepositories(from urls: [URL], userAgent: SourceUserAgent.Selection? = nil) async -> [(url: URL, data: ASRepository)] {
-		let requests = urls.map { (url: $0, headers: SourceUserAgent.headers(for: $0, selection: userAgent)) }
+		let requests = urls.map { GitHubSource($0)?.url ?? $0 }.map { (url: $0, headers: SourceUserAgent.headers(for: $0, selection: userAgent)) }
 
 		let service = NBFetchService()
 
@@ -319,7 +319,7 @@ enum FR {
 			for item in requests {
 				group.addTask {
 					let repository: ASRepository? = await withCheckedContinuation { continuation in
-						service.fetch(from: item.url, headers: item.headers) { (result: Result<ASRepository, Error>) in
+						service.fetchSource(from: item.url, headers: item.headers) { (result: Result<ASRepository, Error>) in
 							switch result {
 							case .success(let repository):
 								continuation.resume(returning: repository.withSourceURL(item.url))

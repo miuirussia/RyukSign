@@ -8,6 +8,7 @@
 import Foundation
 
 extension StorageEntry {
+	var location: String? { folders.isEmpty ? nil : folders.joined(separator: " › ") }
 	var fileExtension: String { url.pathExtension.lowercased() }
 
 	var isAppBundle: Bool { isDirectory && fileExtension == "app" }
@@ -15,6 +16,7 @@ extension StorageEntry {
 	var isExtractable: Bool { !isDirectory && ["ipa", "tipa", "zip", "deb"].contains(fileExtension) }
 	var isPropertyList: Bool { !isDirectory && fileExtension == "plist" }
 	var isTweak: Bool { ["dylib", "deb", "framework", "bundle", "appex"].contains(fileExtension) }
+	var isAssetCatalog: Bool { !isDirectory && fileExtension == "car" }
 	var isCertificatePart: Bool { !isDirectory && ["p12", "mobileprovision"].contains(fileExtension) }
 
 	var isEditableText: Bool {

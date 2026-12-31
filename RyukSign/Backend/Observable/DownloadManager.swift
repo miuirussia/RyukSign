@@ -7,6 +7,7 @@
 
 import Foundation
 import Combine
+import Network
 import UIKit
 import UserNotifications
 import BackgroundTasks
@@ -41,19 +42,25 @@ class DownloadManager: NSObject, ObservableObject {
 	}
 
 	var hasUnfinishedWork: Bool {
-		downloads.contains { $0.isActive || $0.isImporting || $0.isSigning || ($0.progress > 0 && $0.progress < 1.0) }
+		downloads.contains {
+			$0.isActive || $0.isImporting || $0.isSigning
+				|| ($0.progress > 0 && $0.progress < 1.0)
+				|| ($0.isPaused && !$0.isPausedByUser)
+		}
 	}
 
 	var _backgroundSession: URLSession!
 	var _foregroundSession: URLSession!
 	var backgroundCompletionHandler: (() -> Void)?
+	var hasDeliveredBackgroundEvents = false
 
 	var isAppInBackground = false
-	var backgroundEntryTime: Date?
 
 	var backgroundTaskManager: BackgroundTaskManager?
+	private var _pausedSince: Date?
 	private var importObservers: [String: AnyCancellable] = [:]
 	private var unfinishedObserver: AnyCancellable?
+	private let _network = NWPathMonitor()
 	var progressUpdateTimer: Timer?
 
 	// `Any?` so the property carries no availability requirement (ActivityKit is 16.1+, app deploys to 16.0).
@@ -100,7 +107,8 @@ class DownloadManager: NSObject, ObservableObject {
 		foregroundConfig.multipathServiceType = .handover
 		foregroundConfig.waitsForConnectivity = false
 
-		_foregroundSession = URLSession(configuration: foregroundConfig, delegate: self, delegateQueue: nil)
+		// On main, the callbacks and the UI share the same lists
+		_foregroundSession = URLSession(configuration: foregroundConfig, delegate: self, delegateQueue: .main)
 
 		let backgroundConfig: URLSessionConfiguration = URLSessionConfiguration.background(withIdentifier: "ryuk2.anoxclan.com.background")
 		backgroundConfig.isDiscretionary = false // don't wait for ideal conditions
@@ -115,18 +123,27 @@ class DownloadManager: NSObject, ObservableObject {
 		backgroundConfig.waitsForConnectivity = false
 		backgroundConfig.networkServiceType = .responsiveData
 
-		_backgroundSession = URLSession(configuration: backgroundConfig, delegate: self, delegateQueue: nil)
+		_backgroundSession = URLSession(configuration: backgroundConfig, delegate: self, delegateQueue: .main)
+
+		// iOS can launch the app in the background for finished downloads or a Live Activity button
+		isAppInBackground = Thread.isMainThread && UIApplication.shared.applicationState == .background
 
 		requestNotificationPermissions()
 
 		recent = Array(DownloadHistory.shared.interrupted.prefix(Self.recentLimit))
 		removeUnusedResumeData()
+		adoptBackgroundTasks()
 		unfinishedObserver = $downloads
 			.map { $0.map(\.id) }
 			.removeDuplicates()
 			.dropFirst()
 			.receive(on: DispatchQueue.main)
 			.sink { [weak self] _ in self?.saveUnfinished() }
+
+		_network.pathUpdateHandler = { [weak self] path in
+			if path.status == .satisfied { self?.resumeAllDownloads(byUser: false) }
+		}
+		_network.start(queue: .main)
 
 		NotificationCenter.default.addObserver(
 			self,
@@ -185,6 +202,10 @@ class DownloadManager: NSObject, ObservableObject {
 
 	private func releaseKeepAliveIfIdle() {
 		guard !hasUnfinishedWork else { return }
+		_releaseKeepAlive()
+	}
+
+	private func _releaseKeepAlive() {
 		backgroundTaskManager?.stop()
 		backgroundTaskManager = nil
 		endProgressTimer()
@@ -216,7 +237,6 @@ class DownloadManager: NSObject, ObservableObject {
 	
 	@objc private func appWillEnterBackground() {
 		isAppInBackground = true
-		backgroundEntryTime = Date()
 
 		DispatchQueue.global(qos: .userInitiated).async { [weak self] in
 			guard let self = self else { return }
@@ -231,7 +251,7 @@ class DownloadManager: NSObject, ObservableObject {
 
 	@objc private func appDidBecomeActive() {
 		isAppInBackground = false
-		backgroundEntryTime = nil
+		_pausedSince = nil
 
 		backgroundTaskManager?.stop()
 		backgroundTaskManager = nil
@@ -256,8 +276,6 @@ class DownloadManager: NSObject, ObservableObject {
 			finishedDownloadingIDs = []
 		}
 		dismissFinishedLiveActivities()
-
-		processPendingDownloads()
 
 		for download in downloads where download.isPaused && !download.isPausedByUser {
 			resumeDownload(download)
@@ -322,7 +340,7 @@ class DownloadManager: NSObject, ObservableObject {
 	}
 	
 	
-	private func startProgressTimer() {
+	func startProgressTimer() {
 		guard progressUpdateTimer == nil else { return }
 
 		let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -342,10 +360,24 @@ class DownloadManager: NSObject, ObservableObject {
 		sampleDownloadSpeed()
 
 		if isAppInBackground {
-			updateMergedProgressNotification()
+			if !_waitsForResume() { updateMergedProgressNotification() }
 		} else if activeNetworkDownloads.isEmpty && processingDownloads.isEmpty {
 			endProgressTimer()
 		}
+	}
+
+	/// Resuming works without the app running, so paused downloads only keep it awake for a while
+	private func _waitsForResume() -> Bool {
+		guard downloads.contains(where: \.isPaused), !downloads.contains(where: { !$0.isPaused && $0.phase != .completed }) else {
+			_pausedSince = nil
+			return false
+		}
+		guard let since = _pausedSince else {
+			_pausedSince = Date()
+			return false
+		}
+		if Date().timeIntervalSince(since) > 10 * 60 { _releaseKeepAlive() }
+		return true
 	}
 
 	private func sampleDownloadSpeed() {
@@ -361,13 +393,6 @@ class DownloadManager: NSObject, ObservableObject {
 		if currentDownloadSpeed != speed { currentDownloadSpeed = speed }
 	}
 	
-	private func processPendingDownloads() {
-		for download in downloads where !download.isImporting {
-			guard let pendingURL = download.pendingFileURL else { continue }
-			try? handlePackageFile(url: pendingURL, dl: download)
-		}
-	}
-	
 	private func resumeDataURL(for download: Download) -> URL {
 		Self.resumeDataURL(for: download.id, userAgent: download.userAgent, url: download.url, sourceURL: download.sourceURL)
 	}
@@ -381,7 +406,7 @@ class DownloadManager: NSObject, ObservableObject {
 	}
 
 	func saveResumeData(for download: Download) {
-		guard let resumeData = download.resumeData else { return }
+		guard !GitHubToken.covers(download.url), let resumeData = download.resumeData else { return }
 		try? resumeData.write(to: resumeDataURL(for: download))
 	}
 	
@@ -559,13 +584,15 @@ class DownloadManager: NSObject, ObservableObject {
 		request.allowsConstrainedNetworkAccess = true
 		request.setValue("gzip, deflate, br", forHTTPHeaderField: "Accept-Encoding")
 
+		GitHubToken.authorize(&request)
 		request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
-		let resumeData = resumes ? loadResumeData(for: download) : nil
+		let resumeData = resumes && !GitHubToken.covers(url) ? loadResumeData(for: download) : nil
 		removeResumeData(for: download)
 
 		let task = resumeData.map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: request)
 		download.task = task
+		task.taskDescription = download.id
 		task.priority = 1.0
 
 		self.objectWillChange.send()
@@ -637,26 +664,31 @@ class DownloadManager: NSObject, ObservableObject {
 		return download
 	}
 	
-	func resumeDownload(_ download: Download) {
+	func resumeDownload(_ download: Download, isRetry: Bool = false) {
 		download.isPausedByUser = false
+		if !isRetry { download.retries = 0 }
 		if download.resumeData == nil {
 			download.resumeData = loadResumeData(for: download)
 		}
 		
 		let session = isAppInBackground ? _backgroundSession : _foregroundSession
 		
-		if let resumeData = download.resumeData {
+		// The links GitHub redirects these to expire within minutes
+		if let resumeData = download.resumeData, !GitHubToken.covers(download.url) {
 			let task = session!.downloadTask(withResumeData: resumeData)
 			download.task = task
+			task.taskDescription = download.id
 			task.resume()
 			download.isActive = true
 			download.isPaused = false
 		} else {
 			let url = download.task?.originalRequest?.url ?? download.url
 			var request = URLRequest(url: url)
+			GitHubToken.authorize(&request)
 			request.setValue(download.userAgent, forHTTPHeaderField: "User-Agent")
 			let task = session!.downloadTask(with: request)
 			download.task = task
+			task.taskDescription = download.id
 			task.resume()
 			download.isActive = true
 			download.isPaused = false
@@ -751,7 +783,11 @@ class DownloadManager: NSObject, ObservableObject {
 	}
 	
 	func getDownload(by id: String) -> Download? {
-		return downloads.first(where: { $0.id == id })
+		downloads.first { $0.id == id }
+	}
+
+	func download(of app: ASRepository.App) -> Download? {
+		getDownload(for: app)
 	}
 
 	func getDownload(for app: ASRepository.App) -> Download? {
@@ -780,12 +816,11 @@ class DownloadManager: NSObject, ObservableObject {
 		DispatchQueue.main.async {
 			self.objectWillChange.send()
 			dl.progress = 1.0
-			// Retry point if the import dies before it finishes.
-			dl.pendingFileURL = url
 			self.beginImport(for: dl)
 		}
 
 		FR.handlePackageFile(url, download: dl) { result in
+			try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
 			switch result {
 			case .failure(let error):
 				let message = String.localized("Import failed: %@", arguments: error.localizedDescription)
@@ -854,6 +889,9 @@ class DownloadManager: NSObject, ObservableObject {
 		endImport(for: download)
 		removeResumeData(for: download)
 		record(download, outcome: error == nil ? outcome : .failed, error: error, app: app)
+		if let app, let id = download.origin?.appID {
+			MainActor.assumeIsolated { GitHubAppInfo.learn(from: app, for: id) }
+		}
 
 		// Drop from activity tracking only once archiving completes (not on download finish).
 		if error == nil {
@@ -871,6 +909,8 @@ class DownloadManager: NSObject, ObservableObject {
 		if let index = getDownloadIndex(by: download.id) {
 			downloads.remove(at: index)
 		}
+
+		finishBackgroundEvents()
 
 		if processingDownloads.isEmpty {
 			Task { @MainActor in

@@ -31,6 +31,7 @@ final class AppInstaller: ObservableObject {
 
 	private var _server: ServerInstaller?
 	private var _archive: ArchiveHandler?
+	private var _runTask: Task<Void, Never>?
 	private var _packageTask: Task<(package: URL, exported: URL?), Error>?
 	private var _progressTask: Task<Void, Never>?
 	private var _statusObserver: AnyCancellable?
@@ -81,7 +82,7 @@ final class AppInstaller: ObservableObject {
 				.sink { [viewModel] in JobActivity.shared.updateInstall(viewModel.overallProgress) }
 		}
 
-		Task { await _run() }
+		_runTask = Task { await _run() }
 	}
 
 	func stop() {
@@ -92,6 +93,8 @@ final class AppInstaller: ObservableObject {
 		_progressObserver = nil
 		_progressTask?.cancel()
 		_progressTask = nil
+		_runTask?.cancel()
+		_runTask = nil
 		_release()
 	}
 
@@ -153,25 +156,10 @@ final class AppInstaller: ObservableObject {
 		_server = try ServerInstaller(app: app, viewModel: viewModel)
 	}
 
-	/// - Returns: False when mobile data blocks IDevice installs
 	private func _connect() async throws -> Bool {
-		let isDirect = InstallConnection.current == .direct
-		let hasVPN = isDirect ? false : await _awaitLoopbackVPN()
-		if await LoopbackVPN.isBlockedOnMobileData() { return false }
-
-		if isDirect {
-			try await InstallConnection.connectDirectly()
-		} else if !hasVPN {
-			throw Self.error(LoopbackVPN.notConnectedMessage)
-		}
-		return true
-	}
-
-	private func _awaitLoopbackVPN() async -> Bool {
-		guard LoopbackVPN.shouldAutoConnect else { return true }
-		isAwaitingVPN = true
+		isAwaitingVPN = InstallConnection.current != .direct && LoopbackVPN.shouldAutoConnect
 		defer { isAwaitingVPN = false }
-		return await LoopbackVPN.ensureConnected()
+		return try await InstallConnection.connect()
 	}
 
 	private func _package() async throws -> (package: URL, exported: URL?) {
@@ -227,8 +215,6 @@ final class AppInstaller: ObservableObject {
 		case .ready where _installationMethod == 0:
 			_armDeclineWatch()
 			_openInstall(_installLink)
-		case .sendingManifest where _progressTask == nil:
-			_armDeclineWatch()
 		case .sendingPayload:
 			fallbackPage = nil
 			_disarmDeclineWatch()
@@ -250,7 +236,10 @@ final class AppInstaller: ObservableObject {
 	}
 
 	var isAwaitingPrompt: Bool {
-		if case .ready = viewModel.status { true } else { false }
+		switch viewModel.status {
+		case .ready, .sendingManifest: true
+		default: false
+		}
 	}
 
 	private var _installLink: String? { _serverMethod == 0 ? _server?.iTunesLink : _server?.iTunesLinkExternal }
@@ -292,7 +281,7 @@ final class AppInstaller: ObservableObject {
 
 		let work = DispatchWorkItem { [weak self] in
 			// Coming back checks again, until then the prompt can still be answered
-			guard let self, self.fallbackPage == nil, UIApplication.shared.applicationState != .background else { return }
+			guard let self, self.fallbackPage == nil, UIApplication.shared.applicationState == .active else { return }
 			switch self.viewModel.status {
 			case .ready, .sendingManifest: Task { await self._cancelIfIdle() }
 			default: break
@@ -307,7 +296,7 @@ final class AppInstaller: ObservableObject {
 	private func _cancelIfIdle() async {
 		if let id = app.identifier, (UIApplication.installProgress(for: id) ?? 0) > 0 { return }
 		switch viewModel.status {
-		case .ready where _promptedInBackground:
+		case .ready where _promptedInBackground, .sendingManifest where _promptedInBackground:
 			// It's easy to miss while the app is closed, so ask once more
 			_scheduleDeclineCheck(after: 60)
 			_openInstall(_installLink)
